@@ -32,8 +32,16 @@ models; public GitHub repo Gitguy268/omni.cpp, but ASK again before the first pu
       The ONNX node tests could not be generated: the wheel ships none and generating them meant
       running downloaded source; the permission check blocked that.
 
+- [x] 6. `omni serve` (tools/cli/server.cpp, cpp-httplib): /v1/models, /v1/load, /v1/run (SSE),
+      OpenAI-style chat (stream, images), embeddings, audio/speech, audio/transcriptions,
+      images/generations. Host + Origin checks, models only from --models, 127.0.0.1 unless
+      --allow-remote. Web page web/index.html (compiled in). Tested with curl and Playwright
+      1.65.1 Chromium (scratchpad/pw): chat, image, phone width, no errors.
+      Video (Wan2.1 17 frames 416x240, 20 steps): runs, a moving meadow, no dog, oversaturated;
+      VAE decode 545 s. Marked experimental.
+
 ## Next
-6. Server + web UI   7. Browser build   8. Benchmarks, docs, repo files   9. Ask, then publish
+7. Browser build   8. Benchmarks, docs, repo files   9. Ask, then publish
 
 ## Test setup
 Python for tests lives in the session scratchpad: `uv venv --python 3.12 venv` then

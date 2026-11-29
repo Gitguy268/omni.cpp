@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>omni</title>
+<meta name="description" content="Run generative (GGUF) and static (ONNX) AI models locally.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='12' fill='none' stroke='%236d5dfc' stroke-width='5'/%3E%3C/svg%3E">
+<style>
+:root {
+  --bg: #f6f6f8; --panel: #ffffff; --text: #17171c; --muted: #62626e; --line: #e1e1e8;
+  --accent: #5b4bea; --accent-text: #ffffff; --code: #f0f0f4; --error: #b3261e; --user: #eeecfd;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111115; --panel: #1b1b21; --text: #ececf1; --muted: #9a9aa8; --line: #2c2c35;
+    --accent: #8d80ff; --accent-text: #111115; --code: #24242c; --error: #ff8a80; --user: #26233f;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111115; --panel: #1b1b21; --text: #ececf1; --muted: #9a9aa8; --line: #2c2c35;
+  --accent: #8d80ff; --accent-text: #111115; --code: #24242c; --error: #ff8a80; --user: #26233f;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; }
+header { display: flex; align-items: baseline; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+header h1 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
+header .where { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+main { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: calc(100vh - 54px); }
+aside { border-right: 1px solid var(--line); padding: 16px; overflow-y: auto; max-height: calc(100vh - 54px); }
+aside h2, section h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 8px; }
+#models { list-style: none; margin: 0; padding: 0; }
+#models li button { width: 100%; text-align: left; border: 1px solid transparent; background: none; color: inherit;
+  padding: 7px 9px; border-radius: 8px; cursor: pointer; font: inherit; }
+#models li button:hover { background: var(--panel); border-color: var(--line); }
+#models li button[aria-current="true"] { background: var(--panel); border-color: var(--accent); }
+#models .meta { display: block; color: var(--muted); font-size: 12px; }
+#filter { width: 100%; margin-bottom: 8px; }
+section.work { padding: 16px 20px 24px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+input, select, textarea { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 8px; padding: 7px 9px; }
+textarea { width: 100%; min-height: 90px; resize: vertical; }
+input[type=number] { width: 92px; }
+label.opt { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; }
+button.primary { background: var(--accent); color: var(--accent-text); border: 0; border-radius: 8px; padding: 8px 18px;
+  font: inherit; font-weight: 600; cursor: pointer; }
+button.primary:disabled { opacity: 0.5; cursor: default; }
+button.plain { background: none; border: 1px solid var(--line); color: inherit; border-radius: 8px; padding: 7px 12px;
+  font: inherit; cursor: pointer; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { background: var(--code); border-radius: 999px; padding: 2px 10px; font-size: 13px; }
+#drop { border: 1px dashed var(--line); border-radius: 10px; padding: 10px; color: var(--muted); font-size: 13px; }
+#drop.over { border-color: var(--accent); color: var(--text); }
+#output { display: flex; flex-direction: column; gap: 12px; }
+.msg { white-space: pre-wrap; word-wrap: break-word; padding: 10px 12px; border-radius: 10px; }
+.msg.user { background: var(--user); align-self: flex-end; max-width: 85%; }
+.msg.model { background: var(--panel); border: 1px solid var(--line); }
+pre { background: var(--code); border-radius: 8px; padding: 10px; overflow-x: auto; font-size: 13px; margin: 0; }
+img.result { max-width: 100%; border-radius: 8px; }
+.status { color: var(--muted); font-size: 13px; min-height: 20px; }
+.error { color: var(--error); }
+.empty { color: var(--muted); }
+details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+@media (max-width: 760px) {
+  main { grid-template-columns: 1fr; }
+  aside { border-right: 0; border-bottom: 1px solid var(--line); max-height: 40vh; }
+  header { padding: 12px 16px; }
+  section.work { padding: 14px 16px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>omni</h1>
+  <span class="where" id="where">connecting…</span>
+</header>
+<main>
+  <aside>
+    <h2>Models</h2>
+    <input id="filter" type="search" placeholder="Filter" aria-label="Filter models">
+    <div id="open-local" hidden>
+      <button class="plain" id="pick">Open model files…</button>
+      <input type="file" id="pick-input" multiple hidden>
+      <p class="status">Pick a model and, if it has one, its mmproj file. Nothing leaves this computer.</p>
+    </div>
+    <ul id="models"></ul>
+  </aside>
+  <section class="work">
+    <div class="card" id="model-card">
+      <h2>Model</h2>
+      <div id="model-info" class="empty">Choose a model on the left.</div>
+    </div>
+    <div class="card">
+      <div class="row" style="margin-bottom:8px">
+        <select id="task" aria-label="Task"></select>
+        <span id="task-hint" class="status"></span>
+      </div>
+      <textarea id="prompt" placeholder="Prompt, text to speak, rows of numbers…" aria-label="Input"></textarea>
+      <div id="drop" class="row" style="margin-top:8px">
+        <span>Drop images, audio or CSV here, or</span>
+        <button class="plain" id="attach">choose files</button>
+        <input type="file" id="attach-input" multiple hidden>
+        <span class="chips" id="files"></span>
+      </div>
+      <div class="row" id="options" style="margin-top:10px"></div>
+      <details style="margin-top:8px">
+        <summary>More options (JSON)</summary>
+        <textarea id="extra" style="min-height:60px;margin-top:6px" placeholder='{"seed": 1}'></textarea>
+      </details>
+      <div class="row" style="margin-top:12px">
+        <button class="primary" id="run" disabled>Run</button>
+        <button class="plain" id="stop" hidden>Stop</button>
+        <button class="plain" id="clear">Clear</button>
+        <span class="status" id="status" role="status"></span>
+      </div>
+    </div>
+    <div id="output" aria-live="polite"></div>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const state = { info: null, files: [], chat: [], controller: null };
+
+// Options shown per task; everything else goes in "More options".
+const TASK_OPTIONS = {
+  chat: [["max_tokens", 512], ["temperature", 0.7]],
+  complete: [["max_tokens", 256], ["temperature", 0.7]],
+  see: [["max_tokens", 256]], ocr: [["max_tokens", 1024]], transcribe: [],
+  speak: [["voice", ""]], talk: [], music: [["tags", ""], ["duration", 30]],
+  image: [["width", 512], ["height", 512], ["steps", 20], ["seed", -1]],
+  video: [["width", 480], ["height", 272], ["frames", 17], ["steps", 20]],
+  embed: [], classify: [["top", 5]], detect: [["threshold", 0.5]], tabular: [], policy: [], tensor: [],
+};
+const TASK_HINTS = {
+  chat: "Conversation; history is kept until Clear.", see: "Attach an image and ask about it.",
+  ocr: "Attach an image of text.", transcribe: "Attach speech (WAV, MP3, FLAC).", speak: "Text to speech.",
+  talk: "Attach speech; the model answers with speech.", music: "Describe a style, or give lyrics.",
+  image: "Describe the picture.", video: "Describe the clip (slow, experimental).", embed: "One text per line.",
+  classify: "Attach an image, or type text.", detect: "Attach an image.", tabular: "Attach a CSV or type rows.",
+  policy: "Type an observation as numbers.", tensor: "JSON: {\"input name\": [[...]]}",
+};
+
+// ---- backends: the local server, or the WebAssembly build in this tab -------------------
+const server = {
+  async models() { const r = await fetch("/v1/models"); return r.json(); },
+  async load(path) {
+    const r = await fetch("/v1/load", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) });
+    const j = await r.json(); if (!r.ok) throw new Error(j.error?.message || r.statusText); return j;
+  },
+  async run(body, onEvent, signal) {
+    const r = await fetch("/v1/run", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...body, stream: true }), signal });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error?.message || r.statusText); }
+    const reader = r.body.getReader(); const dec = new TextDecoder(); let buf = ""; let result = null;
+    for (;;) {
+      const { value, done } = await reader.read(); if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let at;
+      while ((at = buf.indexOf("\n\n")) >= 0) {
+        const block = buf.slice(0, at); buf = buf.slice(at + 2);
+        const ev = /^event: (.*)$/m.exec(block)?.[1]; const data = /^data: (.*)$/m.exec(block)?.[1];
+        if (!ev || !data) continue;
+        const j = JSON.parse(data);
+        if (ev === "result") result = j; else if (ev === "error") throw new Error(j.message); else onEvent(ev, j);
+      }
+    }
+    if (!result) throw new Error("the connection closed before a result");
+    return result;
+  },
+};
+let backend = null;
+
+// ---- helpers ---------------------------------------------------------------------------
+function el(tag, attrs = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) { if (k === "class") e.className = v; else e.setAttribute(k, v); }
+  for (const c of children) e.append(c);
+  return e;
+}
+function setStatus(text, isError) { $("status").textContent = text; $("status").className = "status" + (isError ? " error" : ""); }
+function fmtBytes(n) { return n > 1 << 30 ? (n / (1 << 30)).toFixed(1) + " GB" : (n / (1 << 20)).toFixed(0) + " MB"; }
+async function fileToBase64(file) {
+  const buf = new Uint8Array(await file.arrayBuffer()); let s = "";
+  for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+// ---- models ------------------------------------------------------------------------------
+let allModels = [];
+function renderModels() {
+  const q = $("filter").value.toLowerCase(); const list = $("models"); list.replaceChildren();
+  for (const m of allModels.filter((m) => m.path.toLowerCase().includes(q))) {
+    const b = el("button", { type: "button" }, m.path.split("/").pop(),
+      el("span", { class: "meta" }, `${m.engine} · ${m.architecture || m.format} · ${fmtBytes(m.size_bytes)}`));
+    if (state.info && state.info.path === m.path) b.setAttribute("aria-current", "true");
+    b.title = m.path;
+    b.onclick = () => loadModel(m.path);
+    list.append(el("li", {}, b));
+  }
+  if (!list.children.length) list.append(el("li", { class: "empty" }, allModels.length ? "No match." : "No models in this folder."));
+}
+async function loadModel(path) {
+  setStatus("loading " + path.split("/").pop() + "…");
+  $("run").disabled = true;
+  try { showModel(await backend.load(path)); setStatus(""); }
+  catch (e) { setStatus(e.message, true); }
+}
+function showModel(loaded) {
+  state.info = { path: loaded.path, ...loaded.info };
+  state.chat = [];
+  const i = loaded.info;
+  const details = [i.engine, i.description || i.architecture, i.backend].filter(Boolean).join(" · ");
+  $("model-info").replaceChildren(el("div", {}, el("strong", {}, loaded.path.split("/").pop())),
+    el("div", { class: "status" }, details),
+    el("div", { class: "chips", style: "margin-top:6px" }, ...(i.tasks || []).map((t) => el("span", { class: "chip" }, t))));
+  const task = $("task"); task.replaceChildren();
+  for (const t of i.tasks || []) task.append(el("option", { value: t }, t));
+  onTask();
+  $("run").disabled = false;
+  renderModels();
+}
+function onTask() {
+  const t = $("task").value; $("task-hint").textContent = TASK_HINTS[t] || "";
+  const box = $("options"); box.replaceChildren();
+  for (const [name, def] of TASK_OPTIONS[t] || []) {
+    const input = el("input", { id: "opt-" + name, type: typeof def === "number" ? "number" : "text", value: def });
+    if (typeof def === "number" && !Number.isInteger(def)) input.step = "0.1";
+    box.append(el("label", { class: "opt" }, name.replace("_", " "), input));
+  }
+}
+
+// ---- files --------------------------------------------------------------------------------
+function addFiles(list) {
+  for (const f of list) state.files.push(f);
+  $("files").replaceChildren(...state.files.map((f, i) => {
+    const chip = el("span", { class: "chip" }, f.name + " ✕"); chip.style.cursor = "pointer"; chip.title = "Remove";
+    chip.onclick = () => { state.files.splice(i, 1); addFiles([]); }; return chip;
+  }));
+}
+
+// ---- run ------------------------------------------------------------------------------------
+function showOutputs(result, target) {
+  for (const o of result.outputs) {
+    if (o.text !== undefined) { if (!target.dataset.streamed) target.textContent = o.text; continue; }
+    const card = el("div", { class: "card" });
+    if (o.json !== undefined) card.append(el("pre", {}, JSON.stringify(o.json, null, 2)));
+    else if (o.tensor) card.append(el("pre", {}, JSON.stringify(o.tensor).slice(0, 20000)));
+    else if (o.type === "image/png") card.append(el("img", { class: "result", src: "data:image/png;base64," + o.data, alt: "generated image" }));
+    else if (o.type === "audio/wav") card.append(el("audio", { controls: "", src: "data:audio/wav;base64," + o.data }));
+    if (o.data) card.append(el("div", { class: "row", style: "margin-top:8px" },
+      el("a", { href: `data:${o.type};base64,${o.data}`, download: o.name + (o.type === "video/x-msvideo" ? ".avi" : o.type === "audio/wav" ? ".wav" : ".png") },
+        o.type === "video/x-msvideo" ? `Download video (${o.frames} frames, AVI)` : "Download")));
+    $("output").append(card);
+  }
+  const m = result.meta || {};
+  const bits = [m.total_ms && (m.total_ms / 1000).toFixed(1) + " s", m.tokens_per_second && m.tokens_per_second.toFixed(1) + " tokens/s",
+    m.audio_seconds && m.audio_seconds.toFixed(1) + " s of audio"].filter(Boolean);
+  setStatus(bits.join(" · "));
+}
+
+async function run() {
+  if (!state.info) return;
+  const task = $("task").value; const text = $("prompt").value;
+  const options = {};
+  for (const [name, def] of TASK_OPTIONS[task] || []) {
+    const v = $("opt-" + name).value; if (v === "") continue;
+    options[name] = typeof def === "number" ? Number(v) : v;
+  }
+  if ($("extra").value.trim()) {
+    try { Object.assign(options, JSON.parse($("extra").value)); } catch { setStatus("More options is not valid JSON", true); return; }
+  }
+  const inputs = [];
+  if (task === "chat") {
+    state.chat.push({ role: "user", content: text });
+    inputs.push({ json: { messages: state.chat } });
+    $("output").append(el("div", { class: "msg user" }, text));
+  } else if (task === "embed") {
+    for (const line of text.split("\n").filter((l) => l.trim())) inputs.push({ text: line });
+  } else if (text.trim()) {
+    inputs.push({ text });
+  }
+  for (const f of state.files) inputs.push({ file: await fileToBase64(f), name: f.name });
+  const answer = el("div", { class: "msg model" });
+  if (["chat", "complete", "see", "ocr", "transcribe", "talk"].includes(task)) $("output").append(answer);
+
+  $("run").disabled = true; $("stop").hidden = false; setStatus("working…");
+  state.controller = new AbortController();
+  try {
+    const result = await backend.run({ task, inputs, options }, (ev, j) => {
+      if (ev === "token") { answer.dataset.streamed = "1"; answer.textContent += j.text; }
+      else if (ev === "progress") setStatus(`${j.stage} ${j.done}${j.total ? " / " + j.total : ""}`);
+    }, state.controller.signal);
+    showOutputs(result, answer);
+    if (task === "chat") state.chat.push({ role: "assistant", content: answer.textContent });
+    $("prompt").value = ""; state.files = []; addFiles([]);
+  } catch (e) {
+    if (task === "chat") state.chat.pop();
+    setStatus(e.name === "AbortError" ? "stopped" : e.message, e.name !== "AbortError");
+    if (!answer.textContent) answer.remove();
+  } finally {
+    $("run").disabled = false; $("stop").hidden = true; state.controller = null;
+  }
+}
+
+// ---- start ----------------------------------------------------------------------------------
+$("filter").oninput = renderModels;
+$("task").onchange = onTask;
+$("run").onclick = run;
+$("stop").onclick = () => state.controller?.abort();
+$("clear").onclick = () => { $("output").replaceChildren(); state.chat = []; setStatus(""); };
+$("attach").onclick = () => $("attach-input").click();
+$("attach-input").onchange = (e) => { addFiles(e.target.files); e.target.value = ""; };
+$("prompt").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) run(); });
+const drop = $("drop");
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); addFiles(e.dataTransfer.files); };
+
+(async function start() {
+  try {
+    const r = await fetch("/v1/models");
+    if (!r.ok) throw new Error();
+    backend = server;
+    const j = await r.json();
+    allModels = j.models; $("where").textContent = "local server · " + j.folder;
+    renderModels();
+    if (j.loaded) showModel(j.loaded);
+  } catch {
+    // No server: the WebAssembly build runs models in this tab (see web/app.js).
+    if (window.omniWasmBackend) {
+      backend = await window.omniWasmBackend({ showModel, setStatus, el });
+      $("where").textContent = "in this browser tab · nothing is uploaded";
+      $("open-local").hidden = false;
+      $("models").replaceChildren();
+    } else {
+      $("where").textContent = "no omni server found: run `omni serve --models <folder>`";
+    }
+  }
+})();
+</script>
+</body>
+</html>

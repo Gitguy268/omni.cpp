@@ -145,10 +145,4 @@ void draw_boxes(const std::vector<Value> & inputs, const std::vector<Value> & ou
     fprintf(stderr, "wrote %s\n", path.c_str());
 }
 
-// Replaced by the server in step 6.
-int cmd_serve(const json &, const std::vector<std::string> &) {
-    fprintf(stderr, "omni: serve is not built yet\n");
-    return 1;
-}
-
 } // namespace cli

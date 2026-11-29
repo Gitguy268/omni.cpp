@@ -129,11 +129,18 @@ if(NOT MSVC)
     target_compile_options(omni PRIVATE -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-parameter)
 endif()
 
-add_executable(omni-cli tools/cli/main.cpp tools/cli/commands.cpp)
+# The web page is compiled into the binary, so `omni serve` is one file.
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/web/index.html" OMNI_INDEX_HTML)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/web_index.h"
+     "static const char omni_index_html[] = R\"OMNIHTML(${OMNI_INDEX_HTML})OMNIHTML\";\n")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/web/index.html")
+
+add_executable(omni-cli tools/cli/main.cpp tools/cli/commands.cpp tools/cli/protocol.cpp tools/cli/server.cpp)
+target_include_directories(omni-cli PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated" third_party/llama.cpp/vendor/cpp-httplib)
 set_target_properties(omni-cli PROPERTIES OUTPUT_NAME omni)
 target_include_directories(omni-cli PRIVATE third_party/llama.cpp/vendor)
 target_compile_definitions(omni-cli PRIVATE OMNI_LLAMA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/third_party/llama.cpp")
-target_link_libraries(omni-cli PRIVATE omni)
+target_link_libraries(omni-cli PRIVATE omni cpp-httplib)
 
 if(OMNI_TESTS)
     add_executable(onnx-runner tests/onnx_runner.cpp)

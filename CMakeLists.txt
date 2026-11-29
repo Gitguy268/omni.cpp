@@ -70,11 +70,37 @@ if(OMNI_WHISPER)
     add_subdirectory(third_party/whisper.cpp EXCLUDE_FROM_ALL)
 endif()
 
-add_executable(omni-spike tools/spike.cpp)
-target_link_libraries(omni-spike PRIVATE llama mtmd llama-common)
+add_library(omni STATIC
+    src/core/api.cpp
+    src/core/log.cpp
+    src/core/media.cpp
+    src/core/sniff.cpp
+    src/gen/llama_engine.cpp
+    src/gen/duplex.cpp
+    src/graph/stub.cpp)
+target_include_directories(omni PUBLIC include)
+target_include_directories(omni PRIVATE
+    third_party/llama.cpp/vendor
+    third_party/llama.cpp/vendor/stb
+    third_party/llama.cpp/vendor/miniaudio
+    third_party/stable-diffusion.cpp/thirdparty)
+target_link_libraries(omni PUBLIC llama mtmd llama-common)
 if(OMNI_DIFFUSION)
-    target_link_libraries(omni-spike PRIVATE stable-diffusion)
+    target_sources(omni PRIVATE src/gen/diffusion_engine.cpp)
+    target_compile_definitions(omni PRIVATE OMNI_HAS_DIFFUSION)
+    target_link_libraries(omni PUBLIC stable-diffusion)
 endif()
 if(OMNI_WHISPER)
-    target_link_libraries(omni-spike PRIVATE whisper)
+    target_sources(omni PRIVATE src/gen/whisper_engine.cpp)
+    target_compile_definitions(omni PRIVATE OMNI_HAS_WHISPER)
+    target_link_libraries(omni PUBLIC whisper)
 endif()
+if(NOT MSVC)
+    target_compile_options(omni PRIVATE -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-parameter)
+endif()
+
+add_executable(omni-cli tools/cli/main.cpp tools/cli/commands.cpp)
+set_target_properties(omni-cli PROPERTIES OUTPUT_NAME omni)
+target_include_directories(omni-cli PRIVATE third_party/llama.cpp/vendor)
+target_compile_definitions(omni-cli PRIVATE OMNI_LLAMA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/third_party/llama.cpp")
+target_link_libraries(omni-cli PRIVATE omni)

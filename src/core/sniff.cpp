@@ -10,9 +10,6 @@
 #include <dirent.h>
 #include <sys/stat.h>
 
-#include "gguf.h"
-#include "ggml.h"
-
 #include "internal.h"
 #include "sniff.h"
 
@@ -139,30 +136,106 @@ static json component(const char * format, const std::string & role, const std::
     return j;
 }
 
-static std::string gguf_str(const gguf_context * ctx, const char * key) {
-    const int64_t i = gguf_find_key(ctx, key);
-    if (i < 0 || gguf_get_kv_type(ctx, i) != GGUF_TYPE_STRING) {
-        return "";
+// Reads the key/value pairs and tensor names of a GGUF header. ggml's own parser rejects tensors
+// with more than four dimensions, which some video models have, so this does not use it.
+struct GgufHeader {
+    std::string              arch, type, name;
+    std::vector<std::string> tensors;
+};
+
+static bool read_gguf_header(const std::string & path, GgufHeader & h) {
+    std::unique_ptr<FILE, int (*)(FILE *)> f(fopen(path.c_str(), "rb"), fclose);
+    if (!f || fseeko(f.get(), 0, SEEK_END) != 0) {
+        return false;
     }
-    return gguf_get_val_str(ctx, i);
+    const uint64_t size = uint64_t(ftello(f.get()));
+    if (fseeko(f.get(), 4, SEEK_SET) != 0) {
+        return false;
+    }
+    auto read = [&](void * out, size_t n) { return fread(out, 1, n, f.get()) == n; };
+    auto u32 = [&](uint32_t & v) { return read(&v, 4); };
+    auto u64 = [&](uint64_t & v) { return read(&v, 8); };
+    auto skip = [&](uint64_t n) {
+        const uint64_t at = uint64_t(ftello(f.get()));
+        return n <= size - std::min(size, at) && fseeko(f.get(), off_t(n), SEEK_CUR) == 0;
+    };
+    auto str = [&](std::string * out) {
+        uint64_t n;
+        if (!u64(n) || n > (64u << 20)) {
+            return false;
+        }
+        if (!out || n > 4096) {
+            return skip(n);
+        }
+        out->resize(size_t(n));
+        return n == 0 || read(&(*out)[0], size_t(n));
+    };
+    // Bytes of each value type; 0 for strings (8) and arrays (9).
+    static const uint64_t width[13] = {1, 1, 2, 2, 4, 4, 4, 1, 0, 0, 8, 8, 8};
+
+    uint32_t version;
+    uint64_t n_tensors, n_kv;
+    if (!u32(version) || version < 2 || version > 3 || !u64(n_tensors) || !u64(n_kv) || n_tensors > (1u << 20) ||
+        n_kv > (1u << 20)) {
+        return false;
+    }
+    for (uint64_t i = 0; i < n_kv; i++) {
+        std::string key;
+        uint32_t t;
+        if (!str(&key) || !u32(t) || t > 12) {
+            return false;
+        }
+        if (t == 8) {
+            std::string * out = key == "general.architecture" ? &h.arch
+                              : key == "general.type"         ? &h.type
+                              : key == "general.name"         ? &h.name
+                                                              : nullptr;
+            if (!str(out)) {
+                return false;
+            }
+        } else if (t == 9) {
+            uint32_t et;
+            uint64_t n;
+            if (!u32(et) || et > 12 || et == 9 || !u64(n) || n > (1u << 28)) {
+                return false;
+            }
+            if (et == 8) {
+                for (uint64_t k = 0; k < n; k++) {
+                    if (!str(nullptr)) {
+                        return false;
+                    }
+                }
+            } else if (!skip(n * width[et])) {
+                return false;
+            }
+        } else if (!skip(width[t])) {
+            return false;
+        }
+    }
+    for (uint64_t i = 0; i < n_tensors; i++) {
+        std::string name;
+        uint32_t n_dims, dtype;
+        uint64_t offset;
+        if (!str(&name) || !u32(n_dims) || n_dims > 8 || !skip(uint64_t(n_dims) * 8) || !u32(dtype) || !u64(offset)) {
+            return false;
+        }
+        h.tensors.push_back(std::move(name));
+    }
+    return true;
 }
 
 static json inspect_gguf(const std::string & path) {
-    gguf_init_params params;
-    params.no_alloc = true;
-    params.ctx      = nullptr;
-    gguf_context * ctx = gguf_init_from_file(path.c_str(), params);
-    if (!ctx) {
+    GgufHeader header;
+    if (!read_gguf_header(path, header)) {
         return refused("gguf", "The GGUF header is damaged or uses an unsupported version.");
     }
-    const std::string arch = gguf_str(ctx, "general.architecture");
-    const std::string type = gguf_str(ctx, "general.type");
-    const std::string name = gguf_str(ctx, "general.name");
+    const std::string & arch = header.arch;
+    const std::string & type = header.type;
+    const std::string & name = header.name;
 
     bool llm_tensors = false, diffusion_tensors = false, vae_tensors = false;
-    const int64_t n_tensors = gguf_get_n_tensors(ctx);
-    for (int64_t i = 0; i < n_tensors; i++) {
-        const std::string t = gguf_get_tensor_name(ctx, i);
+    const size_t n_tensors = header.tensors.size();
+    for (const std::string & t : header.tensors) {
         if (t == "token_embd.weight" || starts_with(t, "blk.") || starts_with(t, "enc.blk.")) {
             llm_tensors = true;
         }
@@ -176,7 +249,6 @@ static json inspect_gguf(const std::string & path) {
             vae_tensors = true;
         }
     }
-    gguf_free(ctx);
 
     json j;
     if (type == "adapter") {

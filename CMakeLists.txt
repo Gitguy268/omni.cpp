@@ -77,7 +77,17 @@ add_library(omni STATIC
     src/core/sniff.cpp
     src/gen/llama_engine.cpp
     src/gen/duplex.cpp
-    src/graph/stub.cpp)
+    src/graph/engine.cpp
+    src/graph/ort.cpp
+    src/graph/tokenizer.cpp
+    src/graph/exec.cpp
+    src/graph/onnx.cpp
+    src/graph/parallel.cpp
+    src/graph/ops_math.cpp
+    src/graph/ops_shape.cpp
+    src/graph/ops_nn.cpp
+    src/graph/ops_ml.cpp
+    src/graph/ops_seq.cpp)
 target_include_directories(omni PUBLIC include)
 target_include_directories(omni PRIVATE
     third_party/llama.cpp/vendor
@@ -85,6 +95,26 @@ target_include_directories(omni PRIVATE
     third_party/llama.cpp/vendor/miniaudio
     third_party/stable-diffusion.cpp/thirdparty)
 target_link_libraries(omni PUBLIC llama mtmd llama-common)
+if(APPLE)
+    target_link_libraries(omni PUBLIC "-framework Accelerate")
+endif()
+
+# ONNX Runtime is optional: only its header is needed at build time, the library is loaded
+# when a model needs it (brew install onnxruntime).
+option(OMNI_ORT "hand ONNX models with unsupported operators to an installed ONNX Runtime" ON)
+if(OMNI_ORT AND NOT EMSCRIPTEN)
+    find_path(OMNI_ORT_INCLUDE onnxruntime_c_api.h
+              PATHS /opt/homebrew/opt/onnxruntime/include /usr/local/opt/onnxruntime/include /usr/include /usr/local/include
+              PATH_SUFFIXES onnxruntime onnxruntime/core/session)
+    if(OMNI_ORT_INCLUDE)
+        target_compile_definitions(omni PRIVATE OMNI_HAS_ORT)
+        target_include_directories(omni PRIVATE ${OMNI_ORT_INCLUDE})
+        target_link_libraries(omni PUBLIC ${CMAKE_DL_LIBS})
+        message(STATUS "omni: ONNX Runtime hand-over enabled (${OMNI_ORT_INCLUDE})")
+    else()
+        message(STATUS "omni: ONNX Runtime header not found, hand-over disabled")
+    endif()
+endif()
 if(OMNI_DIFFUSION)
     target_sources(omni PRIVATE src/gen/diffusion_engine.cpp)
     target_compile_definitions(omni PRIVATE OMNI_HAS_DIFFUSION)
@@ -104,3 +134,9 @@ set_target_properties(omni-cli PROPERTIES OUTPUT_NAME omni)
 target_include_directories(omni-cli PRIVATE third_party/llama.cpp/vendor)
 target_compile_definitions(omni-cli PRIVATE OMNI_LLAMA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/third_party/llama.cpp")
 target_link_libraries(omni-cli PRIVATE omni)
+
+if(OMNI_TESTS)
+    add_executable(onnx-runner tests/onnx_runner.cpp)
+    target_include_directories(onnx-runner PRIVATE third_party/llama.cpp/vendor)
+    target_link_libraries(onnx-runner PRIVATE omni)
+endif()

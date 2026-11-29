@@ -1,6 +1,7 @@
 // Image and video generation through stable-diffusion.cpp.
 // SPDX-License-Identifier: MIT
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 
 #include "stable-diffusion.h"
@@ -65,8 +66,13 @@ public:
         if (threads > 0) {
             check(sd_opt_set_int(opt.get(), "n_threads", threads), "threads");
         }
-        if (options.value("gpu_layers", -1) == 0) {
-            check(sd_opt_set_string(opt.get(), "backend", "cpu"), "backend");
+        // "backend" can place single parts, for example "vae=cpu" or "te=cpu".
+        std::string backend = options.value("backend", std::string());
+        if (backend.empty() && options.value("gpu_layers", -1) == 0) {
+            backend = "cpu";
+        }
+        if (!backend.empty()) {
+            check(sd_opt_set_string(opt.get(), "backend", backend.c_str()), "backend");
         }
         sd_ctx_t * ctx = nullptr;
         check(sd_ctx_create(opt.get(), &ctx), "loading the diffusion model");
@@ -162,12 +168,22 @@ public:
             break;
         }
 
+        // ggml's Metal graph optimizer reorders nodes in a way that turns Wan's output into NaN
+        // (white frames). It is read when a backend context starts, so it is switched off around
+        // diffusion runs only; chat models keep it.
+        const bool had_env = getenv("GGML_METAL_GRAPH_OPTIMIZE_DISABLE") != nullptr;
+        if (!had_env) {
+            setenv("GGML_METAL_GRAPH_OPTIMIZE_DISABLE", "1", 0);
+        }
         Progress progress{&sink, ctx_};
         sd_set_generation_progress_callback(ctx_, on_progress, &progress);
         sd_result_t * raw = nullptr;
         const auto start = std::chrono::steady_clock::now();
         const sd_status_t status = video ? sd_generate_video(ctx_, o, &raw) : sd_generate_image(ctx_, o, &raw);
         sd_set_generation_progress_callback(ctx_, nullptr, nullptr);
+        if (!had_env) {
+            unsetenv("GGML_METAL_GRAPH_OPTIMIZE_DISABLE");
+        }
         ResultPtr result(raw, sd_result_free);
         sink.check();
         check(status, "generation failed");

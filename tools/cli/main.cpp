@@ -423,7 +423,7 @@ void write_outputs(const std::vector<Value> & outputs, const std::string & outpu
 static json load_options(const json & options) {
     json out = json::object();
     for (const char * k : {"mmproj", "ctx", "gpu_layers", "threads", "chat_template", "vae", "t5xxl", "clip_l",
-                           "clip_g", "labels", "vocab", "no_ort", "use_ort"}) {
+                           "clip_g", "labels", "vocab", "no_ort", "use_ort", "backend"}) {
         if (options.contains(k)) out[k] = options[k];
     }
     return out;

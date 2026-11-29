@@ -11,16 +11,35 @@ models; public GitHub repo Gitguy268/omni.cpp, but ASK again before the first pu
       GGML_MAX_NAME=160 must be global. GGML_OPENMP=OFF for wasm.
 - Installed: brew emscripten 7.0.1, onnxruntime 1.32.0.
 
-## Not checked yet
-No model has been run. Not tried: diffusion quality/speed on upstream ggml, wasm32 build,
-any real browser, WebGPU at run time.
+- [x] 2. Core C API (include/omni.h), content sniffing (own GGUF header reader: ggml's rejects 5D
+      tensors), CLI. 2026-11-29.
+- [x] 3. Generative, all verified on real models (models in /Volumes/sandisk/pro/omni-models,
+      fetch with tests/models.sh): chat + code (Qwen3.5-0.8B), vision (SmolVLM2, Qwen3.5 + mmproj;
+      Qwen3.5 misreads text, same as stock llama-mtmd-cli), OCR (LightOnOCR exact), ASR (Qwen3-ASR
+      exact, whisper tiny.en drops first word), TTS Kokoro + tiny-voca (ASR round trip exact),
+      embeddings (embeddinggemma), duplex speech-to-speech Hibiki offline (text exact; llama.cpp only
+      has this over a websocket), music YuE2 10 s (real audio). Speed: 60.9 vs stock 61.7 tok/s.
+- [x] 4. Image SD-Turbo OK. Video Wan2.1: ggml Metal graph optimizer turns the DiT into NaN (white
+      frames) - diffusion runs set GGML_METAL_GRAPH_OPTIMIZE_DISABLE around generation. 1-frame
+      check OK after fix; full 17-frame rerun result: see below.
+- [x] 5. ONNX engine (src/graph): own protobuf reader, executor, ~190 ops incl. ai.onnx.ml, If/Loop,
+      sequences, LSTM/GRU, quantized, MatMulNBits. Conformance: onnx wheel data 138/140 (2 are the
+      training-only Gradient op), own op tests vs onnxruntime 174/174 (tests/onnx_ops.py), models
+      12/12 (tests/make_models.py: MobileNet, MiniLM fp32+int8, YOLOS, 7 sklearn, CartPole).
+      int8 MiniLM: ORT's optimized kernels differ by 0.26 from its own unoptimized run; omni matches
+      the unoptimized one, so references use ORT_DISABLE_ALL. ORT hand-over via dlopen tested (Det).
+      Tasks verified: classify (Labrador 96%), detect, embed, tabular (iris), policy (CartPole 500/500).
+      The ONNX node tests could not be generated: the wheel ships none and generating them meant
+      running downloaded source; the permission check blocked that.
 
 ## Next
-2. Core (include/omni.h), format sniffing, `omni info`, CLI skeleton (replaces tools/spike.cpp)
-3. Generative tasks   4. Image/video   5. ONNX engine   6. Server + web UI
-7. Browser build   8. Benchmarks, docs, repo files   9. Ask, then publish
+6. Server + web UI   7. Browser build   8. Benchmarks, docs, repo files   9. Ask, then publish
 
-Test models go in /Volumes/sandisk/pro/omni-models (~18 GB, none downloaded yet).
+## Test setup
+Python for tests lives in the session scratchpad: `uv venv --python 3.12 venv` then
+`uv pip install onnx onnxruntime scikit-learn skl2onnx numpy` (venvs need symlinks, exFAT has none).
+    python tests/onnx_ops.py OUT && build/onnx-runner OUT
+    python tests/make_models.py /Volumes/sandisk/pro/omni-models OUT2 && build/onnx-runner OUT2
 
 ## Build
     sh scripts/deps.sh

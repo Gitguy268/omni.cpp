@@ -135,6 +135,29 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/web_index.h"
      "static const char omni_index_html[] = R\"OMNIHTML(${OMNI_INDEX_HTML})OMNIHTML\";\n")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/web/index.html")
 
+if(EMSCRIPTEN)
+    # The browser build: web/worker.js loads it and calls the functions in tools/web/bridge.cpp.
+    add_executable(omni-web tools/web/bridge.cpp tools/cli/protocol.cpp)
+    target_include_directories(omni-web PRIVATE third_party/llama.cpp/vendor)
+    target_link_libraries(omni-web PRIVATE omni)
+    if(GGML_WEBGPU)
+        set_target_properties(omni-web PROPERTIES OUTPUT_NAME omni-web-gpu)
+    endif()
+    if(OMNI_WASM64)
+        set(OMNI_WEB_MAX_MEMORY 16GB)
+    else()
+        set(OMNI_WEB_MAX_MEMORY 4GB)
+    endif()
+    # Threads: ggml's pool, libmtmd's audio threads and omni's graph pool all need workers up front.
+    target_link_options(omni-web PRIVATE
+        --no-entry -lworkerfs.js
+        -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createModule -sENVIRONMENT=web,worker
+        "-sEXPORTED_RUNTIME_METHODS=ccall,UTF8ToString,FS,WORKERFS"
+        "-sPTHREAD_POOL_SIZE=Math.max(navigator.hardwareConcurrency||4,4)*2+8"
+        -sINITIAL_MEMORY=256MB -sMAXIMUM_MEMORY=${OMNI_WEB_MAX_MEMORY})
+    return()
+endif()
+
 add_executable(omni-cli tools/cli/main.cpp tools/cli/commands.cpp tools/cli/protocol.cpp tools/cli/server.cpp)
 target_include_directories(omni-cli PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated" third_party/llama.cpp/vendor/cpp-httplib)
 set_target_properties(omni-cli PROPERTIES OUTPUT_NAME omni)

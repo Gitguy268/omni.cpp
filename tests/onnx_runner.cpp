@@ -1,8 +1,9 @@
 // Runs ONNX test folders (model.onnx + test_data_set_*/input_*.pb, output_*.pb) through the
 // omni graph engine and compares the outputs.
-// usage: onnx-runner [-v] <folder-or-parent>...
+// usage: onnx-runner [-v] [-t N] <folder-or-parent>...   (-t: time N runs after a warm-up run)
 // SPDX-License-Identifier: MIT
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -71,11 +72,14 @@ static std::string differs(const Tensor & got, const Tensor & want) {
 
 int main(int argc, char ** argv) {
     bool verbose = false;
+    int timing = 0;
     std::vector<std::string> cases;
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
         if (a == "-v") {
             verbose = true;
+        } else if (a == "-t" && i + 1 < argc) {
+            timing = atoi(argv[++i]);
         } else if (exists(a + "/model.onnx")) {
             cases.push_back(a);
         } else {
@@ -111,6 +115,13 @@ int main(int argc, char ** argv) {
                         if (exists(p)) feeds[names[i]] = read_tensor(p);
                     }
                     const auto out = ex.run(feeds);
+                    if (timing > 0) {
+                        const auto t0 = std::chrono::steady_clock::now();
+                        for (int k = 0; k < timing; k++) ex.run(feeds);
+                        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / timing;
+                        const size_t slash = dir.find_last_of('/');
+                        printf("TIME %s %.3f ms\n", dir.substr(slash + 1).c_str(), ms);
+                    }
                     for (size_t i = 0; i < out.size() && problem.empty(); i++) {
                         const std::string p = dir + "/" + set + "/output_" + std::to_string(i) + ".pb";
                         if (exists(p)) problem = differs(out[i], read_tensor(p));

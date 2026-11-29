@@ -74,6 +74,9 @@ public:
         if (!backend.empty()) {
             check(sd_opt_set_string(opt.get(), "backend", backend.c_str()), "backend");
         }
+#ifdef __EMSCRIPTEN__
+        check(sd_opt_set_bool(opt.get(), "enable_mmap", false), "mmap"); // browser files cannot be mapped
+#endif
         sd_ctx_t * ctx = nullptr;
         check(sd_ctx_create(opt.get(), &ctx), "loading the diffusion model");
         ctx_ = ctx;

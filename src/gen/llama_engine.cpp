@@ -57,6 +57,9 @@ public:
 
         llama_model_params mp = llama_model_default_params();
         mp.n_gpu_layers       = gpu_layers;
+#ifdef __EMSCRIPTEN__
+        mp.load_mode = LLAMA_LOAD_MODE_NONE; // files picked in the browser cannot be memory-mapped
+#endif
         model_                = llama_model_load_from_file(path.c_str(), mp);
         if (!model_) {
             fail(OMNI_ERR_LOAD, "llama.cpp could not load " + path + " (run with -v for details)");

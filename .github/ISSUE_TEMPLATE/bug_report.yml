@@ -1,0 +1,28 @@
+name: Bug report
+description: Something fails or gives a wrong answer
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command you ran, what you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      description: Name or Hugging Face link of the model file, and its format (GGUF, ONNX, ...).
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `omni doctor`
+      render: text
+  - type: input
+    id: system
+    attributes:
+      label: OS and hardware
+      placeholder: macOS 27 on an M4, 16 GB

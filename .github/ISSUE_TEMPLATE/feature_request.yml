@@ -1,0 +1,11 @@
+name: Feature request
+description: A model, operator, format or task omni should support
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What you want to do
+      description: For a model or operator, link the model and say which task it is for.
+    validations:
+      required: true

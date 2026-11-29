@@ -1,0 +1,41 @@
+omni.cpp
+Copyright (c) 2026 Lucas Van De Weerd. MIT License, see LICENSE.
+
+omni builds on the projects below. They are fetched by scripts/deps.sh at pinned commits and
+compiled into the omni binary and the browser build. Each keeps its own licence.
+
+Engines
+  llama.cpp and ggml            MIT    Copyright (c) 2023-2026 The ggml authors
+                                       https://github.com/ggml-org/llama.cpp
+  stable-diffusion.cpp          MIT    Copyright (c) 2023 leejet
+                                       https://github.com/leejet/stable-diffusion.cpp
+  whisper.cpp                   MIT    Copyright (c) 2023-2026 The ggml authors
+                                       https://github.com/ggml-org/whisper.cpp
+
+Libraries inside those engines that end up in the binary
+  nlohmann/json                 MIT                 Copyright (c) 2013-2026 Niels Lohmann
+  cpp-httplib                   MIT                 Copyright (c) 2025 Yuji Hirose
+  stb_image, stb_image_write,   MIT or public domain, Sean Barrett
+  stb_image_resize
+  miniaudio                     MIT-0 or public domain, David Reid
+  subprocess.h (sheredom)       Unlicense
+  xxHash                        BSD-2-Clause        Copyright (c) Yann Collet
+  sha1, sha256 (vendor/hash)    public domain
+  Oniguruma                     BSD-2-Clause        Copyright (c) 2002-2021 K.Kosako
+  utf8proc                      MIT and Unicode data licence, Copyright (c) the utf8proc contributors
+  zip (kuba--/zip) and miniz    Unlicense and MIT
+  darts-clone                   BSD-2-Clause        Copyright (c) 2008-2014 Susumu Yata
+
+Optional, not bundled
+  ONNX Runtime                  MIT    Copyright (c) Microsoft Corporation
+    omni reads its C API header at build time and loads the library at run time only when it
+    is installed and a model needs an operator omni does not have.
+
+Test-only tools (not in the binary)
+  onnx, onnxruntime, scikit-learn, skl2onnx, numpy (Python, installed by the tester)
+  Playwright (browser tests)
+
+Models
+  No model weights are included. tests/models.sh downloads test models from Hugging Face; each
+  model has its own licence, shown on its model page. Some are for non-commercial use only
+  (for example YuE2: CC BY-NC 4.0). omni has no affiliation with the authors of any model.

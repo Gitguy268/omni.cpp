@@ -333,7 +333,18 @@ drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); addFil
     renderModels();
     if (j.loaded) showModel(j.loaded);
   } catch {
-    // No server: the WebAssembly build runs models in this tab (see web/app.js).
+    // No server: the WebAssembly build runs models in this tab (see web/app.js). Threads need
+    // cross-origin isolation, which a service worker adds on hosts that cannot send headers.
+    if (!self.crossOriginIsolated && "serviceWorker" in navigator && !sessionStorage.getItem("omni-sw")) {
+      try {
+        sessionStorage.setItem("omni-sw", "1");
+        await navigator.serviceWorker.register("sw.js");
+        await navigator.serviceWorker.ready;
+        location.reload();
+        return;
+      } catch {}
+    }
+    try { await import("./app.js"); } catch {}
     if (window.omniWasmBackend) {
       backend = await window.omniWasmBackend({ showModel, setStatus, el });
       $("where").textContent = "in this browser tab · nothing is uploaded";

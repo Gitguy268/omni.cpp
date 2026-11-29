@@ -1,6 +1,7 @@
 // Parser for ONNX ModelProto. Model files are untrusted: every length is bounds-checked and
 // external data may only come from the model's own folder.
 // SPDX-License-Identifier: MIT
+#include <algorithm>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
@@ -292,7 +293,8 @@ Graph parse_graph(Reader r, const std::string & base_dir, int depth) {
 } // namespace
 
 Model load_model(const std::string & path) {
-    const std::vector<uint8_t> file = media::read_file(path, size_t(8) << 30);
+    // 8 GB, or what a 32-bit build can address.
+    const std::vector<uint8_t> file = media::read_file(path, size_t(std::min<uint64_t>(uint64_t(8) << 30, SIZE_MAX / 2)));
     const std::string base_dir = dir_name(path);
     Model m;
     bool has_graph = false;

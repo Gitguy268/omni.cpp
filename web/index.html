@@ -266,7 +266,9 @@ function showOutputs(result, target) {
 }
 
 async function run() {
-  if (!state.info) return;
+  if (!state.info || state.controller) return;
+  state.controller = new AbortController();
+  $("run").disabled = true;
   const task = $("task").value; const text = $("prompt").value;
   const options = {};
   for (const [name, def] of TASK_OPTIONS[task] || []) {
@@ -274,7 +276,11 @@ async function run() {
     options[name] = typeof def === "number" ? Number(v) : v;
   }
   if ($("extra").value.trim()) {
-    try { Object.assign(options, JSON.parse($("extra").value)); } catch { setStatus("More options is not valid JSON", true); return; }
+    try { Object.assign(options, JSON.parse($("extra").value)); } catch {
+      setStatus("More options is not valid JSON", true);
+      $("run").disabled = false; state.controller = null;
+      return;
+    }
   }
   const inputs = [];
   if (task === "chat") {
@@ -290,8 +296,7 @@ async function run() {
   const answer = el("div", { class: "msg model" });
   if (["chat", "complete", "see", "ocr", "transcribe", "talk"].includes(task)) $("output").append(answer);
 
-  $("run").disabled = true; $("stop").hidden = false; setStatus("working…");
-  state.controller = new AbortController();
+  $("stop").hidden = false; setStatus("working…");
   try {
     const result = await backend.run({ task, inputs, options }, (ev, j) => {
       if (ev === "token") { answer.dataset.streamed = "1"; answer.textContent += j.text; }

@@ -20,6 +20,35 @@ async function init(build, cancel) {
   };
   mod.ccall("omni_web_init", null, ["number"], [1]);
   api = { mod, call, mounted: false };
+  cacheReads(mod.WORKERFS || mod.FS.filesystems.WORKERFS);
+}
+
+// WORKERFS asks the browser for every read separately, and model loaders make hundreds of
+// thousands of small reads. That is slow, and enough of them crashed Chromium's IO thread.
+// Reading in 8 MB chunks and serving small reads from the last chunk fixes both.
+function cacheReads(fs) {
+  const reader = new FileReaderSync();
+  const CHUNK = 8 << 20;
+  fs.stream_ops.read = function (stream, buffer, offset, length, position) {
+    const file = stream.node.contents;
+    const pos = Number(position), want = Number(length), into = Number(offset);
+    if (pos >= file.size) return 0;
+    let done = 0;
+    while (done < want && pos + done < file.size) {
+      const at = pos + done;
+      const start = Math.floor(at / CHUNK) * CHUNK;
+      let cache = stream.node.omniChunk;
+      if (!cache || cache.start !== start) {
+        const bytes = new Uint8Array(reader.readAsArrayBuffer(file.slice(start, Math.min(start + CHUNK, file.size))));
+        cache = stream.node.omniChunk = { start, bytes };
+      }
+      const from = at - start;
+      const n = Math.min(want - done, cache.bytes.length - from);
+      buffer.set(cache.bytes.subarray(from, from + n), into + done);
+      done += n;
+    }
+    return done;
+  };
 }
 
 // The picked files are mounted read-only: they are read in place, not copied up front.

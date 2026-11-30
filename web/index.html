@@ -64,6 +64,8 @@ button.plain { background: none; border: 1px solid var(--line); color: inherit; 
 .msg.model { background: var(--panel); border: 1px solid var(--line); }
 pre { background: var(--code); border-radius: 8px; padding: 10px; overflow-x: auto; font-size: 13px; margin: 0; }
 img.result { max-width: 100%; border-radius: 8px; }
+.msg.user img.thumb { display: block; max-width: 220px; max-height: 160px; border-radius: 6px; margin-top: 6px; }
+.msg.user .chip { display: inline-block; margin-top: 6px; }
 .status { color: var(--muted); font-size: 13px; min-height: 20px; }
 .error { color: var(--error); }
 .empty { color: var(--muted); }
@@ -287,10 +289,17 @@ async function run() {
     }
   }
   const inputs = [];
+  // Show what was sent, with thumbnails of attached pictures.
+  const sent = el("div", { class: "msg user" });
+  if (text.trim()) sent.append(text);
+  for (const f of state.files) {
+    if (f.type.startsWith("image/")) sent.append(el("img", { class: "thumb", src: URL.createObjectURL(f), alt: f.name }));
+    else sent.append(el("span", { class: "chip" }, f.name));
+  }
+  if (sent.childNodes.length) $("output").append(sent);
   if (task === "chat") {
     state.chat.push({ role: "user", content: text });
     inputs.push({ json: { messages: state.chat } });
-    $("output").append(el("div", { class: "msg user" }, text));
   } else if (task === "embed") {
     for (const line of text.split("\n").filter((l) => l.trim())) inputs.push({ text: line });
   } else if (text.trim()) {
@@ -338,7 +347,10 @@ drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); addFil
     if (!r.ok) throw new Error();
     backend = server;
     const j = await r.json();
-    allModels = j.models; $("where").textContent = "local server · " + j.folder;
+    allModels = j.models;
+    // Only the folder's name: the full path can be private, and is in the tooltip.
+    $("where").textContent = "local server · " + j.folder.replace(/\/+$/, "").split("/").pop();
+    $("where").title = j.folder;
     renderModels();
     if (j.loaded) showModel(j.loaded);
   } catch {

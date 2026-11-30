@@ -13,7 +13,7 @@ local server or a browser tab.
 [![Pages](https://github.com/Gitguy268/omni.cpp/actions/workflows/pages.yml/badge.svg)](https://gitguy268.github.io/omni.cpp/)
 ![C++17](https://img.shields.io/badge/C%2B%2B-17-informational)
 
-<img src="docs/images/web.png" alt="The omni web page with a chat answer and a generated image" width="900">
+<img src="docs/images/web.png" alt="The omni web page: Qwen3.5 0.8B describes a photo of a black labrador in one sentence" width="900">
 
 </div>
 

@@ -36,7 +36,7 @@ Where omni.cpp stands, what was decided and why, and what is still open.
   optimized and plain runs); omni follows the definitions.
 - The onnx wheel does not ship its node tests. `tests/onnx_node_tests.py` writes them from the test
   definitions in onnx's source release (1,261 pass, none fail, 623 unsupported); `tests/onnx_ops.py`
-  adds one-operator models compared with onnxruntime. The node tests found five real bugs (Flatten
+  adds one-operator models compared with onnxruntime. The node tests found four real bugs (Flatten
   with a negative axis, Resize align_corners when downscaling, SpaceToDepth CRD, signed BitShift).
 
 ## Open

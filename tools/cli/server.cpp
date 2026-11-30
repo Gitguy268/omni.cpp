@@ -388,7 +388,9 @@ int cmd_serve(const json & options, const std::vector<std::string> & positional)
                                     {"usage", {{"prompt_tokens", r.meta.value("prompt_tokens", 0)},
                                                {"completion_tokens", r.meta.value("completion_tokens", 0)}}}});
         }
-        res.set_chunked_content_provider("text/event-stream", [m, call, id, model_name](size_t, httplib::DataSink & sink) {
+        const bool want_usage = body.contains("stream_options") && body["stream_options"].is_object() &&
+                                body["stream_options"].value("include_usage", false);
+        res.set_chunked_content_provider("text/event-stream", [m, call, id, model_name, want_usage](size_t, httplib::DataSink & sink) {
             auto chunk = [&](const json & delta, const json & finish) {
                 const json j = {{"id", id}, {"object", "chat.completion.chunk"}, {"model", model_name},
                                 {"choices", {{{"index", 0}, {"delta", delta}, {"finish_reason", finish}}}}};
@@ -405,6 +407,13 @@ int cmd_serve(const json & options, const std::vector<std::string> & positional)
                 sink.write(s.data(), s.size());
             } else {
                 chunk(json::object(), "stop");
+                if (want_usage) {
+                    const int pt = r.meta.value("prompt_tokens", 0), ct = r.meta.value("completion_tokens", 0);
+                    const json u = {{"id", id}, {"object", "chat.completion.chunk"}, {"model", model_name}, {"choices", json::array()},
+                                    {"usage", {{"prompt_tokens", pt}, {"completion_tokens", ct}, {"total_tokens", pt + ct}}}};
+                    const std::string s = "data: " + u.dump() + "\n\n";
+                    sink.write(s.data(), s.size());
+                }
             }
             sink.write("data: [DONE]\n\n", 14);
             sink.done();

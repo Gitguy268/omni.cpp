@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
@@ -12,6 +13,7 @@
 #include <vector>
 
 #if defined(__APPLE__)
+#include <sys/sysctl.h>
 #define ACCELERATE_NEW_LAPACK
 #include <Accelerate/Accelerate.h>
 #endif
@@ -22,6 +24,16 @@ namespace graph {
 namespace {
 
 thread_local bool in_worker = false;
+
+// Workers spin for a moment before they sleep, so the many small operators of one model run
+// do not each pay a thread wake-up (tens of microseconds on macOS).
+inline void cpu_relax() {
+#if defined(__aarch64__) || defined(__arm64__)
+    __asm__ __volatile__("yield");
+#elif defined(__x86_64__) || defined(__i386__)
+    __builtin_ia32_pause();
+#endif
+}
 
 class Pool {
 public:
@@ -36,24 +48,31 @@ public:
             workers_.emplace_back([this] { work(); });
         }
     }
+
     int threads() const { return int(workers_.size()) + 1; }
 
     void run(int64_t n, int64_t chunk, const std::function<void(int64_t, int64_t)> & fn) {
         std::lock_guard<std::mutex> guard(run_mutex_);
-        {
+        fn_    = &fn;
+        n_     = n;
+        chunk_ = chunk;
+        next_.store(0);
+        error_ = nullptr;
+        pending_.store(int(workers_.size()));
+        generation_.fetch_add(1);
+        if (sleepers_.load() > 0) {
             std::lock_guard<std::mutex> lock(mutex_);
-            fn_      = &fn;
-            n_       = n;
-            chunk_   = chunk;
-            next_    = 0;
-            error_   = nullptr;
-            pending_ = int(workers_.size());
-            generation_++;
+            start_.notify_all();
         }
-        start_.notify_all();
         drain();
-        std::unique_lock<std::mutex> lock(mutex_);
-        done_.wait(lock, [this] { return pending_ == 0; });
+        for (int spins = 0; pending_.load() != 0; spins++) {
+            if (spins < 20000) {
+                cpu_relax();
+            } else {
+                std::unique_lock<std::mutex> lock(mutex_);
+                done_.wait_for(lock, std::chrono::microseconds(100), [this] { return pending_.load() == 0; });
+            }
+        }
         fn_ = nullptr;
         if (error_) std::rethrow_exception(error_);
     }
@@ -78,39 +97,47 @@ private:
     void work() {
         uint64_t seen = 0;
         for (;;) {
-            {
-                std::unique_lock<std::mutex> lock(mutex_);
-                start_.wait(lock, [&] { return quit_ || (generation_ != seen && fn_); });
-                if (quit_) return;
-                seen = generation_;
+            // Spin briefly for the next job, then sleep.
+            for (int spins = 0; generation_.load() == seen && !quit_.load() && spins < 2000; spins++) {
+                cpu_relax();
             }
+            if (generation_.load() == seen && !quit_.load()) {
+                std::unique_lock<std::mutex> lock(mutex_);
+                sleepers_.fetch_add(1);
+                start_.wait(lock, [&] { return quit_.load() || generation_.load() != seen; });
+                sleepers_.fetch_sub(1);
+            }
+            if (quit_.load()) return;
+            seen = generation_.load();
             drain();
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (--pending_ == 0) done_.notify_one();
+            if (pending_.fetch_sub(1) == 1) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                done_.notify_one();
+            }
         }
     }
 
     void stop() {
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            quit_ = true;
+            quit_.store(true);
         }
         start_.notify_all();
         for (auto & t : workers_) t.join();
         workers_.clear();
-        generation_ = 0;
+        generation_.store(0);
     }
 
-    std::vector<std::thread>                          workers_;
-    std::mutex                                        mutex_, run_mutex_;
-    std::condition_variable                           start_, done_;
-    const std::function<void(int64_t, int64_t)> *     fn_ = nullptr;
-    std::atomic<int64_t>                              next_{0};
-    int64_t                                           n_ = 0, chunk_ = 1;
-    uint64_t                                          generation_ = 0;
-    int                                               pending_ = 0;
-    bool                                              quit_ = false;
-    std::exception_ptr                                error_;
+    std::vector<std::thread>                      workers_;
+    std::mutex                                    mutex_, run_mutex_;
+    std::condition_variable                       start_, done_;
+    const std::function<void(int64_t, int64_t)> * fn_ = nullptr;
+    std::atomic<int64_t>                          next_{0};
+    int64_t                                       n_ = 0, chunk_ = 1;
+    std::atomic<uint64_t>                         generation_{0};
+    std::atomic<int>                              pending_{0}, sleepers_{0};
+    std::atomic<bool>                             quit_{false};
+    std::exception_ptr                            error_;
 };
 
 int default_threads() {
@@ -118,7 +145,13 @@ int default_threads() {
         const int n = atoi(env);
         if (n > 0) return std::min(n, 64);
     }
-    const int hw = int(std::thread::hardware_concurrency());
+    int hw = int(std::thread::hardware_concurrency());
+#if defined(__APPLE__)
+    // Only the performance cores: a chunk on an efficiency core finishes last and holds up the rest.
+    int    perf = 0;
+    size_t len  = sizeof(perf);
+    if (sysctlbyname("hw.perflevel0.logicalcpu", &perf, &len, nullptr, 0) == 0 && perf > 0) hw = perf;
+#endif
 #ifdef __EMSCRIPTEN__
     return std::max(1, std::min(4, hw));
 #else

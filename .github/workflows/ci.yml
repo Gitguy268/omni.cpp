@@ -23,12 +23,12 @@ jobs:
       - uses: actions/checkout@v7
       - name: Tools
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update && sudo apt-get install -y ninja-build; else brew install ninja; fi
+          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update && sudo apt-get install -y ninja-build; else brew install ninja mlx; fi
       - name: Engines
         run: sh scripts/deps.sh
       - name: Build
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOMNI_SHARED=ON
           cmake --build build -j 4
       - name: Smoke test
         run: |
@@ -46,6 +46,12 @@ jobs:
           ./build/onnx-runner "$DATA/pytorch-operator" "$DATA/pytorch-converted" "$DATA/simple"
       - name: Format detection
         run: python tests/formats.py ./build/omni "$RUNNER_TEMP/formats"
+      - name: Python bindings
+        run: |
+          python -m pip install --quiet pytest
+          PYTHONPATH=bindings/python python -m pytest -q bindings/python/tests
+      - name: Rust bindings
+        run: cd bindings/rust && cargo test -q
 
   docs:
     runs-on: ubuntu-latest

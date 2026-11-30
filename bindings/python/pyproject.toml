@@ -1,0 +1,24 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "omni-cpp"
+version = "0.2.0"
+description = "Python bindings for omni.cpp: run GGUF, ONNX and MLX models locally"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.9"
+authors = [{ name = "Lucas Van De Weerd" }]
+classifiers = ["Programming Language :: Python :: 3", "Operating System :: MacOS", "Operating System :: POSIX :: Linux"]
+
+[project.optional-dependencies]
+numpy = ["numpy"]
+test = ["pytest", "numpy"]
+
+[project.urls]
+Homepage = "https://github.com/Gitguy268/omni.cpp"
+
+[tool.hatch.build.targets.wheel]
+packages = ["omni_cpp"]
+artifacts = ["omni_cpp/libomni.*"]

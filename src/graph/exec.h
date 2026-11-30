@@ -3,6 +3,7 @@
 #pragma once
 
 #include <functional>
+#include <memory>
 #include <set>
 #include <unordered_map>
 
@@ -68,6 +69,12 @@ struct Ctx {
         return attr_ints(name, def);
     }
 };
+
+// Data a kernel derives from a constant input (an initializer), such as converted or packed
+// weights, kept for as long as that tensor lives instead of being rebuilt on every run.
+// Returns null when input i is not an initializer of the model.
+std::shared_ptr<void> constant_cache(const Ctx & c, size_t i, const char * tag,
+                                     const std::function<std::shared_ptr<void>()> & make);
 
 using Kernel = std::function<void(Ctx &)>;
 using Registry = std::unordered_map<std::string, Kernel>; // "domain:op"

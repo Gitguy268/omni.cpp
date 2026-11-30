@@ -7,20 +7,44 @@
 
 #include "exec.h"
 #include "parallel.h"
+#if defined(__APPLE__)
+#define ACCELERATE_NEW_LAPACK
+#include <Accelerate/Accelerate.h>
+#endif
 
 namespace omni {
 namespace graph {
 
 namespace {
 
-constexpr int64_t grain = 1 << 14; // elements per thread chunk for cheap operators
+constexpr int64_t grain = 1 << 16; // elements per thread chunk for cheap operators
 
 // ---- elementwise unary -----------------------------------------------------
+
+// erf for float with only multiplies, adds and one divide, so the loop vectorizes:
+// x * P(x^2) / Q(x^2), fitted for omni on [0, 4] (within 5e-7 of erf in float).
+inline float fast_erf(float x) {
+    x              = std::min(4.0f, std::max(-4.0f, x));
+    const float x2 = x * x;
+    float       p  = 1.91881071032185e-08f;
+    p              = p * x2 + -1.988984877243638e-06f;
+    p              = p * x2 + 0.0001556044298922643f;
+    p              = p * x2 + 0.004299337510019541f;
+    p              = p * x2 + 0.05245732516050339f;
+    p              = p * x2 + 0.2141181379556656f;
+    p              = p * x2 + 1.1283786296844482f;
+    float q        = 0.0010992558673024178f;
+    q              = q * x2 + 0.015565520152449608f;
+    q              = q * x2 + 0.1208718866109848f;
+    q              = q * x2 + 0.5230849981307983f;
+    q              = q * x2 + 1.0f;
+    return x * p / q;
+}
 
 template <typename F>
 void unary_float(Ctx & c, F f) {
     const Tensor & x = c.input(0);
-    Tensor y = Tensor::make(x.dtype, x.shape);
+    Tensor y = Tensor::make_uninit(x.dtype, x.shape);
     const int64_t n = x.size();
     with_type(x.dtype, [&](auto tag) {
         using T = decltype(tag);
@@ -47,7 +71,7 @@ void unary_float(Ctx & c, F f) {
 template <typename F>
 void unary_any(Ctx & c, F f) {
     const Tensor & x = c.input(0);
-    Tensor y = Tensor::make(x.dtype, x.shape);
+    Tensor y = Tensor::make_uninit(x.dtype, x.shape);
     with_type(x.dtype, [&](auto tag) {
         using T = decltype(tag);
         using C = compute_t<T>;
@@ -120,7 +144,52 @@ Tensor same_type(const Tensor & b, int dtype, const char * op) {
 template <typename F>
 Tensor arithmetic(const Tensor & a, const Tensor & b, const char * op, F f) {
     same_type(b, a.dtype, op);
-    Tensor y = Tensor::make(a.dtype, broadcast_shape(a.shape, b.shape, op));
+    Tensor y = Tensor::make_uninit(a.dtype, broadcast_shape(a.shape, b.shape, op));
+    if (a.dtype == FLOAT && y.size() > 0) {
+        // Float fast paths: equal shapes, a scalar on either side, or b a vector along the last
+        // axes of a (biases, scales). Plain loops the compiler vectorizes.
+        const float * pa  = a.ptr<float>();
+        const float * pb  = b.ptr<float>();
+        float *       out = y.ptr<float>();
+        const int64_t n   = y.size();
+        auto          run = [&](auto body) {
+            parallel_for(n, grain, [&](int64_t lo, int64_t hi) {
+                for (int64_t i = lo; i < hi; i++) body(i);
+            });
+        };
+        auto suffix = [](const Tensor & big, const Tensor & small) {
+            if (small.rank() > big.rank()) return false;
+            size_t lead = 0;
+            while (lead < small.rank() && small.shape[lead] == 1) lead++;
+            for (size_t d = lead; d < small.rank(); d++) {
+                if (small.shape[d] != big.shape[big.rank() - small.rank() + d]) return false;
+            }
+            return true;
+        };
+        if (a.shape == b.shape) {
+            run([&](int64_t i) { out[i] = float(f(pa[i], pb[i])); });
+            return y;
+        }
+        if (b.size() == 1 && a.size() == n) {
+            const float v = pb[0];
+            run([&](int64_t i) { out[i] = float(f(pa[i], v)); });
+            return y;
+        }
+        if (a.size() == 1 && b.size() == n) {
+            const float v = pa[0];
+            run([&](int64_t i) { out[i] = float(f(v, pb[i])); });
+            return y;
+        }
+        if (a.size() == n && b.size() > 0 && suffix(a, b)) {
+            const int64_t m = b.size();
+            parallel_for(n / m, std::max<int64_t>(1, grain / m), [&](int64_t lo, int64_t hi) {
+                for (int64_t r = lo; r < hi; r++) {
+                    for (int64_t j = 0; j < m; j++) out[r * m + j] = float(f(pa[r * m + j], pb[j]));
+                }
+            });
+            return y;
+        }
+    }
     with_type(a.dtype, [&](auto tag) {
         using T = decltype(tag);
         using C = compute_t<T>;
@@ -246,7 +315,7 @@ void op_clip(Ctx & c) {
     if (const Attr * a = c.attr("max")) hi = a->f;
     if (c.has(1)) lo = at<double>(c.input(1), 0);
     if (c.has(2)) hi = at<double>(c.input(2), 0);
-    Tensor y = Tensor::make(x.dtype, x.shape);
+    Tensor y = Tensor::make_uninit(x.dtype, x.shape);
     with_type(x.dtype, [&](auto tag) {
         using T = decltype(tag);
         using C = compute_t<T>;
@@ -530,7 +599,7 @@ void op_softmax(Ctx & c, Soft kind) {
         len = product(x.shape, size_t(axis), x.rank());
         inner = 1;
     }
-    Tensor y = Tensor::make(x.dtype, x.shape);
+    Tensor y = Tensor::make_uninit(x.dtype, x.shape);
     if (len == 0) {
         c.output(0, std::move(y));
         return;
@@ -547,10 +616,21 @@ void op_softmax(Ctx & c, Soft kind) {
                 for (int64_t k = 0; k < len; k++) hi = std::max(hi, row[k]);
                 if (std::isinf(hi) && hi < 0) hi = 0;
                 double sum = 0;
+#if defined(__APPLE__)
+                // vForce/vDSP: the row's exponentials in vector registers.
+                const float neg = -hi;
+                const int   cnt = int(len);
+                vDSP_vsadd(row, 1, &neg, dst, 1, vDSP_Length(len));
+                vvexpf(dst, dst, &cnt);
+                float fsum = 0;
+                vDSP_sve(dst, 1, &fsum, vDSP_Length(len));
+                sum = fsum;
+#else
                 for (int64_t k = 0; k < len; k++) {
                     dst[k] = std::exp(row[k] - hi);
                     sum += dst[k];
                 }
+#endif
                 if (kind == Soft::softmax) {
                     const float inv = float(1.0 / sum);
                     for (int64_t k = 0; k < len; k++) dst[k] *= inv;
@@ -617,7 +697,7 @@ Tensor matmul(const Tensor & a_in, const Tensor & b_in, bool trans_a, bool trans
     std::vector<int64_t> shape = batch;
     if (!vec_a) shape.push_back(m);
     if (!vec_b) shape.push_back(n);
-    Tensor y = Tensor::make(a_in.dtype, shape);
+    Tensor y = Tensor::make_uninit(a_in.dtype, shape);
     const int64_t batches = element_count(batch);
     const auto sa = broadcast_strides(batch_a, batch);
     const auto sb = broadcast_strides(batch_b, batch);
@@ -636,6 +716,34 @@ Tensor matmul(const Tensor & a_in, const Tensor & b_in, bool trans_a, bool trans
     if (a_in.dtype == FLOAT || a_in.dtype == FLOAT16 || a_in.dtype == BFLOAT16) {
         const Tensor fa = cast(a_in, FLOAT), fb = cast(b_in, FLOAT);
         Tensor fy = a_in.dtype == FLOAT ? y : Tensor::make(FLOAT, shape);
+        if (m * n * k <= (int64_t(1) << 14)) {
+            // Tiny products (attention heads of short inputs): a BLAS call costs more than the
+            // arithmetic, so plain loops, the batch spread over threads.
+            parallel_for(batches, std::max<int64_t>(1, (int64_t(1) << 16) / std::max<int64_t>(1, m * n * k)),
+                         [&](int64_t lo, int64_t hi) {
+                for (int64_t i = lo; i < hi; i++) {
+                    int64_t ia, ib;
+                    offsets(i, ia, ib);
+                    const float * pa = fa.ptr<float>() + ia * m * k;
+                    const float * pb = fb.ptr<float>() + ib * k * n;
+                    float *       out = fy.ptr<float>() + i * m * n;
+                    for (int64_t r = 0; r < m; r++) {
+                        float * row = out + r * n;
+                        for (int64_t col = 0; col < n; col++) row[col] = 0;
+                        for (int64_t p = 0; p < k; p++) {
+                            const float u = pa[trans_a ? p * m + r : r * k + p];
+                            if (!trans_b) {
+                                const float * br = pb + p * n;
+                                for (int64_t col = 0; col < n; col++) row[col] += u * br[col];
+                            } else {
+                                for (int64_t col = 0; col < n; col++) row[col] += u * pb[col * k + p];
+                            }
+                        }
+                    }
+                }
+            });
+            return a_in.dtype == FLOAT ? fy : cast(fy, a_in.dtype);
+        }
         for (int64_t i = 0; i < batches; i++) {
             int64_t ia, ib;
             offsets(i, ia, ib);
@@ -876,7 +984,16 @@ void register_math_ops(Registry & r) {
     UNARY("Asinh", std::asinh(x));
     UNARY("Acosh", std::acosh(x));
     UNARY("Atanh", std::atanh(x));
-    UNARY("Erf", std::erf(x));
+    r[":Erf"] = [](Ctx & c) {
+        unary_float(c, [](auto x) {
+            using T = decltype(x);
+            if constexpr (std::is_same<T, float>::value) {
+                return fast_erf(x);
+            } else {
+                return static_cast<T>(std::erf(x));
+            }
+        });
+    };
     UNARY("Relu", x > 0 ? x : (x != x ? x : T(0)));
     UNARY("Sigmoid", T(1) / (T(1) + std::exp(-x)));
     UNARY("Softplus", std::log1p(std::exp(-std::fabs(x))) + std::max(x, T(0)));

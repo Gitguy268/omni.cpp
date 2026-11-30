@@ -1,0 +1,77 @@
+{
+ "machine": {
+  "cpu": "Apple M4",
+  "mem_gb": 16,
+  "os": "27.2.1",
+  "load": [
+   3.2578125,
+   2.89990234375,
+   2.64453125
+  ],
+  "time": "2026-11-30 13:00",
+  "omni": "omni 0.1.1",
+  "llama-server": []
+ },
+ "results": [
+  {
+   "workload": "chat",
+   "model": "qwen3-0.6b-q4",
+   "runner": "omni",
+   "load_s": 0.76,
+   "p512_ttft_ms": 174.6,
+   "p512_decode_tps": 161.4,
+   "p4k_ttft_ms": 1608.6,
+   "p4k_decode_tps": 103.2,
+   "multiturn_s": 0.67,
+   "peak_rss_mb": 1564
+  },
+  {
+   "workload": "chat",
+   "model": "qwen3-0.6b-q8",
+   "runner": "omni",
+   "load_s": 0.58,
+   "p512_ttft_ms": 176.3,
+   "p512_decode_tps": 115.7,
+   "p4k_ttft_ms": 1626.9,
+   "p4k_decode_tps": 83.7,
+   "multiturn_s": 0.7,
+   "peak_rss_mb": 960
+  },
+  {
+   "workload": "chat",
+   "model": "llama3.2-1b-q4",
+   "runner": "omni",
+   "load_s": 1.01,
+   "p512_ttft_ms": 332.5,
+   "p512_decode_tps": 100.9,
+   "p4k_ttft_ms": 2624.4,
+   "p4k_decode_tps": 89.7,
+   "multiturn_s": 0.8,
+   "peak_rss_mb": 2719
+  },
+  {
+   "workload": "chat",
+   "model": "llama3.2-1b-q8",
+   "runner": "omni",
+   "load_s": 0.69,
+   "p512_ttft_ms": 329.6,
+   "p512_decode_tps": 65.9,
+   "p4k_ttft_ms": 2651.7,
+   "p4k_decode_tps": 60.8,
+   "multiturn_s": 0.74,
+   "peak_rss_mb": 1737
+  },
+  {
+   "workload": "chat",
+   "model": "llama3.2-3b-q4",
+   "runner": "omni",
+   "load_s": 11.34,
+   "p512_ttft_ms": 1248.4,
+   "p512_decode_tps": 40.5,
+   "p4k_ttft_ms": 8992.3,
+   "p4k_decode_tps": 34.5,
+   "multiturn_s": 4.51,
+   "peak_rss_mb": 2979
+  }
+ ]
+}

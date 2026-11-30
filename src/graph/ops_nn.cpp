@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: MIT
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <numeric>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 #include "exec.h"
 #include "parallel.h"
@@ -857,19 +861,23 @@ void op_dequantize(Ctx & c) {
 }
 
 void op_dynamic_quantize(Ctx & c) {
-    const Tensor x = as_float(c.input(0));
+    const Tensor x  = as_float(c.input(0));
+    const float * px = x.ptr<float>();
+    const int64_t n  = x.size();
     float lo = 0, hi = 0;
-    for (int64_t i = 0; i < x.size(); i++) {
-        lo = std::min(lo, x.ptr<float>()[i]);
-        hi = std::max(hi, x.ptr<float>()[i]);
+    for (int64_t i = 0; i < n; i++) {
+        lo = std::min(lo, px[i]);
+        hi = std::max(hi, px[i]);
     }
     const float scale = hi > lo ? (hi - lo) / 255.0f : 1.0f;
     const float zp = std::max(0.0f, std::min(255.0f, std::nearbyint(-lo / scale)));
-    Tensor y = Tensor::make(UINT8, x.shape);
-    parallel_for(x.size(), 1 << 14, [&](int64_t b, int64_t e) {
+    Tensor y = Tensor::make_uninit(UINT8, x.shape);
+    uint8_t * py = y.ptr<uint8_t>();
+    // Division, as the operator defines it: a multiply by 1/scale can round some values the other way.
+    parallel_for(n, 1 << 16, [&](int64_t b, int64_t e) {
         for (int64_t i = b; i < e; i++) {
-            const float q = std::nearbyint(x.ptr<float>()[i] / scale) + zp;
-            y.ptr<uint8_t>()[i] = uint8_t(std::max(0.0f, std::min(255.0f, q)));
+            const float q = std::nearbyint(px[i] / scale) + zp;
+            py[i] = uint8_t(std::max(0.0f, std::min(255.0f, q)));
         }
     });
     c.output(0, std::move(y));
@@ -879,10 +887,172 @@ void op_dynamic_quantize(Ctx & c) {
 
 // Integer matrix multiply with numpy batch broadcasting; zero points are scalar for A and
 // scalar or per column for B.
-Tensor matmul_integer(const Tensor & a, const Tensor & b, const Tensor * za, const Tensor * zb) {
+// B (a 2-D weight) minus its zero point, as floats, and its largest magnitude.
+struct IntWeights {
+    std::vector<float> f;
+    int32_t            max = 0;
+};
+
+std::shared_ptr<IntWeights> int_weights(const Tensor & b, const Tensor * zb) {
+    const int64_t k = b.shape[0], n = b.shape[1];
+    std::vector<int32_t> zero(size_t(n), 0);
+    if (zb) {
+        const auto z = to_vector<int32_t>(*zb);
+        for (int64_t i = 0; i < n; i++) zero[size_t(i)] = z.size() == 1 ? z[0] : z.at(size_t(i));
+    }
+    auto       w  = std::make_shared<IntWeights>();
+    const auto vb = to_vector<int32_t>(b);
+    w->f.resize(size_t(k * n));
+    for (int64_t i = 0; i < k * n; i++) {
+        const int32_t v = vb[size_t(i)] - zero[size_t(i % n)];
+        w->f[size_t(i)] = float(v);
+        w->max          = std::max(w->max, std::abs(v));
+    }
+    return w;
+}
+
+#if defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
+#define OMNI_SDOT 1
+#endif
+
+// B as int8 columns for the dot-product kernel: bt[j * kp + p] = b[p, j] - zb[j], k padded to 16,
+// with each column's sum for the zero-point corrections. ok is false when a value does not fit int8.
+struct Int8Columns {
+    std::vector<int8_t>  bt;
+    std::vector<int32_t> colsum;
+    int64_t              kp = 0;
+    bool                 ok = true;
+};
+
+std::shared_ptr<Int8Columns> int8_columns(const Tensor & b, const Tensor * zb) {
+    const int64_t k = b.shape[0], n = b.shape[1];
+    auto          w = std::make_shared<Int8Columns>();
+    w->kp           = (k + 15) / 16 * 16;
+    w->bt.assign(size_t(n * w->kp), 0);
+    w->colsum.assign(size_t(n), 0);
+    std::vector<int32_t> zero(size_t(n), 0);
+    if (zb) {
+        const auto z = to_vector<int32_t>(*zb);
+        for (int64_t i = 0; i < n; i++) zero[size_t(i)] = z.size() == 1 ? z[0] : z.at(size_t(i));
+    }
+    const auto vb = to_vector<int32_t>(b);
+    for (int64_t p = 0; p < k; p++) {
+        for (int64_t j = 0; j < n; j++) {
+            const int32_t v = vb[size_t(p * n + j)] - zero[size_t(j)];
+            if (v < -128 || v > 127) w->ok = false;
+            w->bt[size_t(j * w->kp + p)] = int8_t(v);
+            w->colsum[size_t(j)] += v;
+        }
+    }
+    return w;
+}
+
+#ifdef OMNI_SDOT
+// y[i, j] = sum_p (a[i, p] - za) * bt[j, p], with a held as int8 a' = a - shift (shift 128 for
+// uint8 inputs), corrected by (shift - za) * colsum[j]. Four rows by four columns per step.
+void sdot_matmul(const int8_t * a, int64_t rows, int64_t kp, const Int8Columns & w, int64_t n, int32_t corr,
+                 int32_t * y) {
+    parallel_for((n + 3) / 4, 16, [&](int64_t b0, int64_t b1) {
+        for (int64_t jb = b0; jb < b1; jb++) {
+            const int64_t j0 = jb * 4, nj = std::min<int64_t>(4, n - j0);
+            const int8_t * bc[4];
+            for (int c = 0; c < 4; c++) bc[c] = w.bt.data() + (j0 + std::min<int64_t>(c, nj - 1)) * kp;
+            for (int64_t i0 = 0; i0 < rows; i0 += 4) {
+                const int64_t ni = std::min<int64_t>(4, rows - i0);
+                const int8_t * ar[4];
+                for (int r = 0; r < 4; r++) ar[r] = a + (i0 + std::min<int64_t>(r, ni - 1)) * kp;
+                int32x4_t acc[4][4];
+                for (int r = 0; r < 4; r++)
+                    for (int c = 0; c < 4; c++) acc[r][c] = vdupq_n_s32(0);
+                for (int64_t p = 0; p < kp; p += 16) {
+                    int8x16_t bv[4], av[4];
+                    for (int c = 0; c < 4; c++) bv[c] = vld1q_s8(bc[c] + p);
+                    for (int r = 0; r < 4; r++) av[r] = vld1q_s8(ar[r] + p);
+                    for (int r = 0; r < 4; r++)
+                        for (int c = 0; c < 4; c++) acc[r][c] = vdotq_s32(acc[r][c], av[r], bv[c]);
+                }
+                for (int r = 0; r < ni; r++) {
+                    for (int c = 0; c < nj; c++) {
+                        y[(i0 + r) * n + j0 + c] = vaddvq_s32(acc[r][c]) + corr * w.colsum[size_t(j0 + c)];
+                    }
+                }
+            }
+        }
+    });
+}
+#endif
+
+Tensor matmul_integer(const Tensor & a, const Tensor & b, const Tensor * za, const Tensor * zb, const Ctx * c = nullptr,
+                      size_t b_input = 1) {
     if (a.rank() < 2 || b.rank() < 2) fail(OMNI_ERR_UNSUPPORTED, "MatMulInteger: vectors are not supported");
     const int64_t m = a.shape[a.rank() - 2], k = a.shape.back(), k2 = b.shape[b.rank() - 2], n = b.shape.back();
     if (k != k2) fail(OMNI_ERR_RUN, "MatMulInteger: inner dimensions differ");
+#ifdef OMNI_SDOT
+    if (b.rank() == 2 && (!zb || zb->size() == 1 || zb->size() == n) && (a.dtype == UINT8 || a.dtype == INT8)) {
+        // 8-bit weights stay 8-bit: the kernel reads a quarter of the bytes a float path would.
+        std::shared_ptr<Int8Columns> w;
+        if (c) {
+            w = std::static_pointer_cast<Int8Columns>(constant_cache(*c, b_input, "matmul-integer-sdot", [&] {
+                return std::static_pointer_cast<void>(int8_columns(b, zb));
+            }));
+        }
+        if (!w) w = int8_columns(b, zb);
+        if (w->ok) {
+            const int32_t zero_a = za ? at<int32_t>(*za, 0) : 0;
+            const int32_t shift  = a.dtype == UINT8 ? 128 : 0;
+            const int64_t rows   = a.size() / k;
+            std::vector<int8_t> ap(size_t(rows * w->kp), 0);
+            if (a.dtype == UINT8) {
+                const uint8_t * pa = a.ptr<uint8_t>();
+                for (int64_t r = 0; r < rows; r++)
+                    for (int64_t p = 0; p < k; p++) ap[size_t(r * w->kp + p)] = int8_t(int32_t(pa[r * k + p]) - 128);
+            } else {
+                const int8_t * pa = a.ptr<int8_t>();
+                for (int64_t r = 0; r < rows; r++) std::memcpy(&ap[size_t(r * w->kp)], pa + r * k, size_t(k));
+            }
+            std::vector<int64_t> shape(a.shape.begin(), a.shape.end() - 1);
+            shape.push_back(n);
+            Tensor y = Tensor::make_uninit(INT32, shape);
+            sdot_matmul(ap.data(), rows, w->kp, *w, n, shift - zero_a, y.ptr<int32_t>());
+            return y;
+        }
+    }
+#endif
+    if (b.rank() == 2 && (!zb || zb->size() == 1 || zb->size() == n)) {
+        // Weights: converted once and kept. The product runs as float matrix multiplies over slices
+        // of k short enough that every partial sum is an exact float integer, so the int32 result
+        // is the same as the integer loop's, at the speed of the float multiply (AMX on Apple).
+        std::shared_ptr<IntWeights> w;
+        if (c) {
+            w = std::static_pointer_cast<IntWeights>(constant_cache(*c, b_input, "matmul-integer-b", [&] {
+                return std::static_pointer_cast<void>(int_weights(b, zb));
+            }));
+        }
+        if (!w) w = int_weights(b, zb);
+        const int32_t zero_a = za ? at<int32_t>(*za, 0) : 0;
+        const auto    va     = to_vector<int32_t>(a);
+        const int64_t rows   = int64_t(va.size()) / k;
+        std::vector<float> fa(va.size());
+        int32_t max_a = 0;
+        for (size_t i = 0; i < va.size(); i++) {
+            const int32_t v = va[i] - zero_a;
+            fa[i]           = float(v);
+            max_a           = std::max(max_a, std::abs(v));
+        }
+        const int64_t bound = std::max<int64_t>(1, int64_t(max_a) * w->max);
+        const int64_t slice = std::min<int64_t>(k, std::max<int64_t>(1, ((int64_t(1) << 24) - 1) / bound));
+        std::vector<int64_t> shape(a.shape.begin(), a.shape.end() - 1);
+        shape.push_back(n);
+        Tensor y = Tensor::make(INT32, shape);
+        int32_t * out = y.ptr<int32_t>();
+        std::vector<float> part(size_t(rows * n));
+        for (int64_t k0 = 0; k0 < k; k0 += slice) {
+            const int64_t kc = std::min(slice, k - k0);
+            gemm_f32(false, false, rows, n, kc, 1.0f, fa.data() + k0, k, w->f.data() + k0 * n, n, 0.0f, part.data(), n);
+            for (int64_t j = 0; j < rows * n; j++) out[j] += int32_t(std::lrint(part[size_t(j)]));
+        }
+        return y;
+    }
     const std::vector<int64_t> ba(a.shape.begin(), a.shape.end() - 2), bb(b.shape.begin(), b.shape.end() - 2);
     const auto batch = broadcast_shape(ba, bb, "MatMulInteger");
     std::vector<int64_t> shape = batch;
@@ -970,12 +1140,13 @@ Tensor requantize(const Tensor & acc, double scale, int64_t channel_axis, const 
 }
 
 void op_matmul_integer(Ctx & c) {
-    c.output(0, matmul_integer(c.input(0), c.input(1), c.has(2) ? &c.input(2) : nullptr, c.has(3) ? &c.input(3) : nullptr));
+    c.output(0, matmul_integer(c.input(0), c.input(1), c.has(2) ? &c.input(2) : nullptr, c.has(3) ? &c.input(3) : nullptr,
+                               &c, 1));
 }
 
 void op_qlinear_matmul(Ctx & c) {
     // a, a_scale, a_zero, b, b_scale, b_zero, y_scale, y_zero
-    const Tensor acc = matmul_integer(c.input(0), c.input(3), &c.input(2), &c.input(5));
+    const Tensor acc = matmul_integer(c.input(0), c.input(3), &c.input(2), &c.input(5), &c, 3);
     const double s = double(at<float>(c.input(1), 0)) / at<float>(c.input(6), 0);
     const auto b_scale = to_vector<double>(c.input(4));
     c.output(0, requantize(acc, s, int64_t(acc.rank()) - 1, b_scale, at<double>(c.input(7), 0), c.input(7).dtype));

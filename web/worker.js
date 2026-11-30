@@ -12,9 +12,12 @@ async function init(build, cancel) {
     print: (t) => postMessage({ event: "log", data: { level: 2, text: t } }),
     printErr: (t) => postMessage({ event: "log", data: { level: 1, text: t } }),
   });
-  const call = (name, ...args) => {
-    const ptr = mod.ccall(name, "number", args.map(() => "string"), args);
-    const text = mod.UTF8ToString(ptr);
+  // The WebGPU build suspends while the GPU works (JSPI), so its calls return promises.
+  const suspends = /gpu/.test(build);
+  const call = async (name, ...args) => {
+    const ptr = await mod.ccall(name, "number", args.map(() => "string"), args, suspends ? { async: true } : undefined);
+    // In the 64-bit build pointers arrive as BigInt.
+    const text = mod.UTF8ToString(Number(ptr));
     mod.ccall("omni_web_free", null, ["number"], [ptr]);
     return JSON.parse(text);
   };
@@ -80,14 +83,14 @@ self.onmessage = async (e) => {
       mount(m.files);
       // The model is the first file that is not a projector, which is found next to it.
       const main = m.files.find((f) => !/mmproj/i.test(f.name)) || m.files[0];
-      const r = api.call("omni_web_load", "/models/" + main.name, JSON.stringify(m.options || {}));
+      const r = await api.call("omni_web_load", "/models/" + main.name, JSON.stringify(m.options || {}));
       if (r.error) throw new Error(r.error);
       r.path = main.name;
       trace("loaded");
       postMessage({ event: "loaded", data: r });
     } else if (m.type === "run") {
       trace("run starts");
-      const r = api.call("omni_web_run", JSON.stringify(m.request));
+      const r = await api.call("omni_web_run", JSON.stringify(m.request));
       trace("run ends");
       if (r.error) throw new Error(r.error);
       postMessage({ event: "result", data: r });

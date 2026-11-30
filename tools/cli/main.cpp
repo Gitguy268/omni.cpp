@@ -547,7 +547,7 @@ static int cmd_convert(Args & a) {
     if (!is_file(script)) die("cannot find " + script + "; set OMNI_LLAMA_DIR to a llama.cpp checkout");
     std::vector<std::string> args = {"uv", "run", "--no-project", "--with-requirements",
                                      llama + "/requirements/requirements-convert_hf_to_gguf.txt",
-                                     "--index-strategy", "unsafe-best-match", "python", "-I", script,
+                                     "--index-strategy", "unsafe-best-match", "python", script,
                                      a.positional[0], "--outfile", a.output};
     if (a.options.contains("outtype")) {
         args.push_back("--outtype");

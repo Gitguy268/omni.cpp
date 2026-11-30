@@ -13,14 +13,15 @@
 using nlohmann::json;
 
 // Streams events to the page; the page answers cancellation through a shared flag.
+// Pointers are BigInt in the 64-bit build, hence Number().
 EM_JS(void, web_event, (const char * type, const char * data), {
-    postMessage({ event: UTF8ToString(type), data: JSON.parse(UTF8ToString(data)) });
+    postMessage({ event: UTF8ToString(Number(type)), data: JSON.parse(UTF8ToString(Number(data))) });
 });
 EM_JS(int, web_cancelled, (), {
     return self.omniCancel ? Atomics.load(self.omniCancel, 0) : 0;
 });
 EM_JS(void, web_log, (int level, const char * text), {
-    postMessage({ event: "log", data: { level: level, text: UTF8ToString(text) } });
+    postMessage({ event: "log", data: { level: level, text: UTF8ToString(Number(text)) } });
 });
 
 namespace {

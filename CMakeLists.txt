@@ -142,6 +142,8 @@ if(EMSCRIPTEN)
     target_link_libraries(omni-web PRIVATE omni)
     if(GGML_WEBGPU)
         set_target_properties(omni-web PROPERTIES OUTPUT_NAME omni-web-gpu)
+        # WebGPU waits on the browser through JSPI, so these return promises.
+        target_link_options(omni-web PRIVATE "-sJSPI_EXPORTS=omni_web_load,omni_web_run")
     endif()
     if(OMNI_WASM64)
         set(OMNI_WEB_MAX_MEMORY 16GB)

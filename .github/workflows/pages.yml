@@ -28,7 +28,7 @@ jobs:
           . "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           sh scripts/deps.sh
           sh scripts/build-web.sh
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: web/dist
 

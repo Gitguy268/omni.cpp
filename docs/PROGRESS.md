@@ -24,6 +24,18 @@ Where omni.cpp stands, what was decided and why, and what is still open.
    chunk cache: WORKERFS made one browser read per `fread`, which was slow and, with Kokoro's many
    small reads, crashed Chromium's IO thread.
 8. Tests and docs. See the README's Tested section.
+9. MLX backend (2026-11-30). Llama, Qwen2 and Qwen3 chat models run on Apple's MLX on Apple
+   silicon: from GGUF files (Q4_0, Q4_1, Q8_0 and Q4_K repacked; Q5 and Q6_K quantized again on the
+   CPU) and from MLX or Hugging Face folders (a vocabulary-only GGUF is written to the user's cache so
+   llama.cpp keeps tokenizing). The decode loop builds step n+1 before waiting for step n and queues it
+   only afterwards, so MLX updates the KV cache in place. Grammars and repeat penalties move a model
+   to llama.cpp; so do non-finite numbers from 16-bit activations.
+10. Speed benchmark (bench/), RESULTS.md, and the ONNX work it led to: int8 matmuls with ARM
+   dot-product instructions, weights converted once per model, a thread pool on performance cores
+   that spins before sleeping, no zero-fill for outputs a kernel overwrites, float fast paths for
+   binary operators, vForce softmax, parallel transpose, a fitted erf.
+11. Python (bindings/python, ctypes) and Rust (bindings/rust: omni-sys, omni) bindings over a shared
+   libomni (-DOMNI_SHARED=ON) that exports only the C API.
 
 ## Decisions
 
@@ -43,8 +55,10 @@ Where omni.cpp stands, what was decided and why, and what is still open.
 
 - Image and video generation in the browser: the WebGPU build fails because stable-diffusion.cpp uses
   the GPU from worker threads, and the CPU build cannot read the model ("cannot read model family").
-- ONNX speed: 1.5 to 3 times slower than onnxruntime on vision and language models, 9 times on int8
-  transformers.
+- ONNX speed: MiniLM 1.6x, MiniLM int8 2.7x and MobileNetV2 1.8x onnxruntime's time (YOLOS-tiny is
+  now faster). Next steps: fusing attention, layer norm and conv+activation blocks.
+- MLX: GGUF conversion costs up to 0.4 s of load time; Llama Q4_K_M generation is a few percent
+  below llama.cpp's own kernels on the same file. Gemma and Phi are not on MLX yet.
 - Not run yet: Windows, CUDA, Vulkan and ROCm, models over 4B parameters, executing corrupted graphs,
   and diffusion `.safetensors`, `.ckpt` and diffusers folders (only GGUF diffusion models were run).
 

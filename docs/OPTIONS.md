@@ -43,6 +43,7 @@ opened; run options apply to one request.
 |---|---|---|
 | `language` | `auto` (`en` for English-only models) | Language of the recording or of the speech to make. |
 | `translate` | `false` | Whisper: translate into English. |
+| `timestamps` | `true` | Whisper: decode segment times. `false` is up to twice as fast but Whisper then often drops words at the end of a 30-second window. |
 | `voice`, `speaker_text` | model's | Text to speech: a built-in voice, or the words of a reference recording. |
 | `speed` | 1.0 | Text to speech: speaking rate. |
 | `steps` | model's | Text to speech: flow-matching steps. |

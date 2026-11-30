@@ -31,6 +31,12 @@ Libraries inside those engines that end up in the binary (copyright lines from t
 
 The browser build ships the full licence texts in licenses/ next to the page.
 
+Apple silicon builds, linked when installed and shipped in the macOS release
+  MLX                           MIT    Copyright (c) 2023 Apple Inc.
+                                       https://github.com/ml-explore/mlx
+  The MLX decoder for Llama and Qwen (src/gen/mlx_lm.cpp) follows mlx-lm's model code
+  (MIT, Copyright (c) 2023 Apple Inc., https://github.com/ml-explore/mlx-lm), rewritten in C++.
+
 Optional, not bundled
   ONNX Runtime                  MIT    Copyright (c) Microsoft Corporation
     Its C API headers are in src/graph/vendor/onnxruntime. omni loads the library at run time
@@ -38,6 +44,8 @@ Optional, not bundled
 
 Test-only tools (not in the binary)
   onnx, onnxruntime, scikit-learn, skl2onnx, numpy (Python, installed by the tester)
+  Benchmark runners in bench/ (installed by whoever runs it, not shipped): llama.cpp, Ollama,
+  llama-cpp-python, shimmy, mlx-lm, mlx-whisper, whisper.cpp, faster-whisper
   Playwright (browser tests)
 
 Models

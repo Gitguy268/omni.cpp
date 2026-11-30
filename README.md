@@ -6,7 +6,7 @@ One local runner for generative models (GGUF) and static graphs (ONNX): chat, co
 speech, music, images, video, embeddings, tabular data and RL policies, from the command line, a
 local server or a browser tab.
 
-[Install](#install) · [Use](#use) · [What runs](#what-runs) · [Formats](#formats) · [Server](#server) · [Browser](#browser) · [Tested](#tested) · [Limits](#limits)
+[Install](#install) · [Use](#use) · [What runs](#what-runs) · [Speed](#speed) · [Formats](#formats) · [Server](#server) · [Python and Rust](#python-and-rust) · [Browser](#browser) · [Tested](#tested) · [Limits](#limits)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![CI](https://github.com/Gitguy268/omni.cpp/actions/workflows/ci.yml/badge.svg)](https://github.com/Gitguy268/omni.cpp/actions/workflows/ci.yml)
@@ -24,6 +24,10 @@ ggml. The static path is omni's own ONNX engine: a protobuf reader, an executor 
 operators, including the classic machine-learning ones that scikit-learn exports use. When a model
 needs an operator omni does not have yet, omni hands it to ONNX Runtime if that is installed.
 
+On Apple silicon, Llama and Qwen chat models run on Apple's [MLX](https://github.com/ml-explore/mlx)
+instead, from the same GGUF file or from an MLX folder, because it reads long prompts faster.
+llama.cpp still handles their vocabulary, chat template and grammars.
+
 omni looks at what a file contains, not at its extension, and tells you plainly when a format
 cannot run and why.
 
@@ -36,7 +40,7 @@ brew trust gitguy268/tap
 brew install gitguy268/tap/omni
 ```
 
-Builds for macOS (arm64) and Linux (x86_64) are also in the [latest release](https://github.com/Gitguy268/omni.cpp/releases/tag/latest).
+Builds for macOS (arm64, with MLX) and Linux (x86_64 and arm64) are also in the [latest release](https://github.com/Gitguy268/omni.cpp/releases/tag/latest).
 From source, with CMake 3.20+, Ninja and a C++17 compiler:
 
 ```sh
@@ -48,8 +52,9 @@ cmake --build build
 ./build/omni doctor
 ```
 
-On a Mac, Metal is used automatically. `brew install onnxruntime` is optional: it lets omni run ONNX
-models that use operators it lacks.
+On a Mac, Metal is used automatically. Install MLX before building (`brew install mlx`) to get the
+MLX backend; without it omni uses llama.cpp for everything. `brew install onnxruntime` is
+optional: it lets omni run ONNX models that use operators it lacks.
 
 ## Use
 
@@ -81,7 +86,7 @@ same folder. Run `omni --help` for every option.
 
 | Task | Command | Engine | Checked with |
 |---|---|---|---|
-| Chat and code | `chat`, `complete` | llama.cpp | Qwen3.5 0.8B |
+| Chat and code | `chat`, `complete` | MLX (Llama, Qwen on Apple silicon) or llama.cpp | Qwen3.5 0.8B, Qwen3 0.6B, Llama 3.2 1B and 3B |
 | Vision | `see` | llama.cpp (libmtmd) | SmolVLM2 256M, Qwen3.5 0.8B |
 | OCR | `ocr` | llama.cpp (libmtmd) | LightOnOCR 2 1B |
 | Transcription | `transcribe` | llama.cpp or whisper.cpp | Qwen3-ASR 0.6B, Whisper tiny.en |
@@ -97,6 +102,21 @@ same folder. Run `omni --help` for every option.
 | Tabular data | `tabular` | omni graph | scikit-learn forests, boosting, linear models, SVMs |
 | RL policies | `policy` | omni graph | a CartPole policy (balances 500 of 500 steps) |
 | Any ONNX graph | `tensor` | omni graph | 174 single-operator tests |
+
+## Speed
+
+Measured on an Apple M4 against llama-server, Ollama, llama-cpp-python, shimmy, mlx-lm, whisper.cpp,
+mlx-whisper, faster-whisper and onnxruntime, each on its own format of the same weights. The full
+tables, and every place where omni is still behind, are in [bench/RESULTS.md](bench/RESULTS.md).
+
+| | omni |
+|---|---|
+| Llama and Qwen chat, GGUF | first token after a 4,000-token prompt 14 to 38% sooner than llama-server, Ollama and llama-cpp-python; fastest multi-turn chat; generation level, up to 9% behind on some Llama files |
+| Llama and Qwen chat, MLX folders | faster than mlx-lm in every column but one (3% behind there) |
+| Whisper | fastest on large-v3-turbo; within 3% of mlx-whisper on base.en |
+| ONNX | faster than onnxruntime on YOLOS-tiny and linear models; 1.6 to 2.7 times its time on MiniLM and MobileNet |
+
+`bench/` holds the scripts, so the numbers can be checked on another machine.
 
 ## Formats
 
@@ -133,6 +153,29 @@ in memory at a time.
 
 It refuses requests whose Host is not localhost and requests from other websites, and it loads
 models only from the given folder. `--allow-remote` is needed to listen on another address.
+
+## Python and Rust
+
+omni's C API (`include/omni.h`) is also a shared library: build it with `-DOMNI_SHARED=ON`, or
+take `lib/libomni` from a release. Two bindings use it.
+
+```python
+import omni_cpp as omni                     # pip install ./bindings/python
+
+with omni.Model("Qwen3-0.6B-Q4_K_M.gguf") as m:
+    for piece in m.chat("Name three rivers.", stream=True):
+        print(piece, end="", flush=True)
+```
+
+```rust
+// omni = { git = "https://github.com/Gitguy268/omni.cpp" }
+let model = omni::Model::load("Qwen3-0.6B-Q4_K_M.gguf", &omni::json!({}))?;
+let reply = model.chat(&[omni::Message::user("Name three rivers.")], &omni::json!({}), |_piece| true)?;
+```
+
+Both take the same options as the command line (see [docs/OPTIONS.md](docs/OPTIONS.md)), stream
+tokens through a callback, and can cancel a run from another thread. Their READMEs are in
+[bindings/python](bindings/python/README.md) and [bindings/rust/omni](bindings/rust/omni/README.md).
 
 ## Browser
 

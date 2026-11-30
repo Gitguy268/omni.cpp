@@ -1,0 +1,10 @@
+[workspace]
+members = ["omni-sys", "omni"]
+resolver = "2"
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/Gitguy268/omni.cpp"
+authors = ["Lucas Van De Weerd"]

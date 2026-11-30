@@ -1,0 +1,197 @@
+{
+ "machine": {
+  "cpu": "Apple M4",
+  "mem_gb": 16,
+  "os": "27.2.1",
+  "load": [
+   2.7490234375,
+   2.71923828125,
+   2.82861328125
+  ],
+  "time": "2026-11-30 14:35",
+  "omni": "omni 0.1.1",
+  "llama-server": []
+ },
+ "results": [
+  {
+   "workload": "chat",
+   "model": "qwen3-0.6b-q4",
+   "runner": "omni",
+   "load_s": 0.55,
+   "p512_ttft_ms": 173.4,
+   "p512_decode_tps": 162.3,
+   "p4k_ttft_ms": 1615.7,
+   "p4k_decode_tps": 103.8,
+   "multiturn_s": 0.66,
+   "peak_rss_mb": 557
+  },
+  {
+   "workload": "chat",
+   "model": "qwen3-0.6b-q4",
+   "runner": "omni-llama.cpp",
+   "load_s": 0.48,
+   "p512_ttft_ms": 188.5,
+   "p512_decode_tps": 158.1,
+   "p4k_ttft_ms": 1978.5,
+   "p4k_decode_tps": 90.6,
+   "multiturn_s": 0.76,
+   "peak_rss_mb": 1435
+  },
+  {
+   "workload": "chat",
+   "model": "qwen3-0.6b-q4",
+   "runner": "omni-mlx-folder",
+   "load_s": 0.52,
+   "p512_ttft_ms": 176.3,
+   "p512_decode_tps": 187.9,
+   "p4k_ttft_ms": 1621.2,
+   "p4k_decode_tps": 112.9,
+   "multiturn_s": 0.67,
+   "peak_rss_mb": 540
+  },
+  {
+   "workload": "chat",
+   "model": "qwen3-0.6b-q8",
+   "runner": "omni",
+   "load_s": 0.5,
+   "p512_ttft_ms": 179.2,
+   "p512_decode_tps": 114.1,
+   "p4k_ttft_ms": 1658.9,
+   "p4k_decode_tps": 81.7,
+   "multiturn_s": 0.7,
+   "peak_rss_mb": 803
+  },
+  {
+   "workload": "chat",
+   "model": "qwen3-0.6b-q8",
+   "runner": "omni-llama.cpp",
+   "load_s": 0.48,
+   "p512_ttft_ms": 220.6,
+   "p512_decode_tps": 110.7,
+   "p4k_ttft_ms": 2385.9,
+   "p4k_decode_tps": 75.8,
+   "multiturn_s": 0.77,
+   "peak_rss_mb": 1666
+  },
+  {
+   "workload": "chat",
+   "model": "qwen3-0.6b-q8",
+   "runner": "omni-mlx-folder",
+   "load_s": 0.53,
+   "p512_ttft_ms": 203.6,
+   "p512_decode_tps": 116.7,
+   "p4k_ttft_ms": 2073.8,
+   "p4k_decode_tps": 83.3,
+   "multiturn_s": 0.71,
+   "peak_rss_mb": 824
+  },
+  {
+   "workload": "chat",
+   "model": "llama3.2-1b-q4",
+   "runner": "omni",
+   "load_s": 0.68,
+   "p512_ttft_ms": 410.1,
+   "p512_decode_tps": 95.7,
+   "p4k_ttft_ms": 3168.9,
+   "p4k_decode_tps": 86.1,
+   "multiturn_s": 0.76,
+   "peak_rss_mb": 985
+  },
+  {
+   "workload": "chat",
+   "model": "llama3.2-1b-q4",
+   "runner": "omni-llama.cpp",
+   "load_s": 0.47,
+   "p512_ttft_ms": 336.9,
+   "p512_decode_tps": 94.5,
+   "p4k_ttft_ms": 4118.8,
+   "p4k_decode_tps": 87.3,
+   "multiturn_s": 0.97,
+   "peak_rss_mb": 1201
+  },
+  {
+   "workload": "chat",
+   "model": "llama3.2-1b-q4",
+   "runner": "omni-mlx-folder",
+   "load_s": 0.57,
+   "p512_ttft_ms": 482.7,
+   "p512_decode_tps": 119.3,
+   "p4k_ttft_ms": 3902.4,
+   "p4k_decode_tps": 99.3,
+   "multiturn_s": 0.84,
+   "peak_rss_mb": 931
+  },
+  {
+   "workload": "chat",
+   "model": "llama3.2-1b-q8",
+   "runner": "omni",
+   "load_s": 0.61,
+   "p512_ttft_ms": 369.1,
+   "p512_decode_tps": 62.3,
+   "p4k_ttft_ms": 3532.8,
+   "p4k_decode_tps": 60.4,
+   "multiturn_s": 0.88,
+   "peak_rss_mb": 1506
+  },
+  {
+   "workload": "chat",
+   "model": "llama3.2-1b-q8",
+   "runner": "omni-llama.cpp",
+   "load_s": 0.48,
+   "p512_ttft_ms": 432.1,
+   "p512_decode_tps": 67.3,
+   "p4k_ttft_ms": 3844.7,
+   "p4k_decode_tps": 60.6,
+   "multiturn_s": 0.87,
+   "peak_rss_mb": 1690
+  },
+  {
+   "workload": "chat",
+   "model": "llama3.2-1b-q8",
+   "runner": "omni-mlx-folder",
+   "load_s": 0.54,
+   "p512_ttft_ms": 407.2,
+   "p512_decode_tps": 68.5,
+   "p4k_ttft_ms": 3333.2,
+   "p4k_decode_tps": 64.8,
+   "multiturn_s": 0.82,
+   "peak_rss_mb": 1471
+  },
+  {
+   "workload": "chat",
+   "model": "llama3.2-3b-q4",
+   "runner": "omni",
+   "load_s": 0.93,
+   "p512_ttft_ms": 1203.2,
+   "p512_decode_tps": 42.6,
+   "p4k_ttft_ms": 9007.1,
+   "p4k_decode_tps": 36.4,
+   "multiturn_s": 4.86,
+   "peak_rss_mb": 2240
+  },
+  {
+   "workload": "chat",
+   "model": "llama3.2-3b-q4",
+   "runner": "omni-llama.cpp",
+   "load_s": 0.55,
+   "p512_ttft_ms": 1609.8,
+   "p512_decode_tps": 41.7,
+   "p4k_ttft_ms": 11710.3,
+   "p4k_decode_tps": 35.8,
+   "multiturn_s": 5.11,
+   "peak_rss_mb": 3004
+  },
+  {
+   "workload": "chat",
+   "model": "llama3.2-3b-q4",
+   "runner": "omni-mlx-folder",
+   "load_s": 0.6,
+   "p512_ttft_ms": 1552.6,
+   "p512_decode_tps": 48.6,
+   "p4k_ttft_ms": 10203.0,
+   "p4k_decode_tps": 41.6,
+   "multiturn_s": 3.61,
+   "peak_rss_mb": 1994
+  }
+ ]
+}

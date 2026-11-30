@@ -1,7 +1,8 @@
 """One speech-to-text runner for bench.py: loads the model once, transcribes N times, prints JSON.
 
 usage: python bench/stt_py.py omni|whisper-cli|faster-whisper|mlx-whisper <binary> <model> <audio> <runs>
-All runners decode greedily (beam 1, temperature 0, no fallback) in English.
+All runners decode greedily (beam 1, temperature 0) in English, with timestamp tokens (without them
+Whisper drops words at window ends).
 """
 import json
 import os
@@ -86,10 +87,14 @@ def main():
                                                     {"response_format": "json", "temperature": "0"})["text"], runs)
     elif mode == "faster-whisper":
         from faster_whisper import WhisperModel
+        import wave
+        import numpy as np
         m = WhisperModel(model, device="cpu", compute_type="int8")
+        with wave.open(audio) as w:
+            pcm = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768
 
         def once():
-            segs, _ = m.transcribe(audio, language="en", beam_size=1, temperature=0.0, vad_filter=False)
+            segs, _ = m.transcribe(pcm, language="en", beam_size=1, temperature=0.0, vad_filter=False)
             return "".join(s.text for s in segs)
         once()
         times, text = [], ""

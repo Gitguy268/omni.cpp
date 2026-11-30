@@ -1,0 +1,137 @@
+{
+ "machine": {
+  "cpu": "Apple M4",
+  "mem_gb": 16,
+  "os": "27.2.1",
+  "load": [
+   4.62548828125,
+   3.6806640625,
+   3.09130859375
+  ],
+  "time": "2026-11-30 14:18",
+  "omni": "omni 0.1.1",
+  "llama-server": []
+ },
+ "results": [
+  {
+   "workload": "stt",
+   "model": "whisper-base.en",
+   "runner": "omni",
+   "audio_s": 49.4,
+   "median_s": 0.711,
+   "runs": [
+    0.711,
+    0.711,
+    0.711
+   ],
+   "words": 165,
+   "text_start": "The Bright Mountain Describet, the Narrow Village near the Orchard. The Small Pa",
+   "rtf": 0.0144
+  },
+  {
+   "workload": "stt",
+   "model": "whisper-base.en",
+   "runner": "whisper.cpp",
+   "audio_s": 49.4,
+   "median_s": 0.766,
+   "runs": [
+    0.768,
+    0.766,
+    0.766
+   ],
+   "words": 165,
+   "text_start": "The Bright Mountain Describet, the Narrow Village near the Orchard.\n The Small P",
+   "rtf": 0.0155
+  },
+  {
+   "workload": "stt",
+   "model": "whisper-base.en",
+   "runner": "faster-whisper",
+   "audio_s": 49.4,
+   "median_s": 1.563,
+   "runs": [
+    1.563,
+    1.555,
+    1.604
+   ],
+   "words": 166,
+   "text_start": "The Bright Mountain Descripted the Narrow Village Near the Orchard. The Small Pa",
+   "rtf": 0.0316
+  },
+  {
+   "workload": "stt",
+   "model": "whisper-base.en",
+   "runner": "mlx-whisper",
+   "audio_s": 49.4,
+   "median_s": 0.693,
+   "runs": [
+    0.685,
+    0.693,
+    0.699
+   ],
+   "words": 165,
+   "text_start": "The Bright Mountain Describet, the Narrow Village near the Orchard. The Small Pa",
+   "rtf": 0.014
+  },
+  {
+   "workload": "stt",
+   "model": "whisper-large-v3-turbo",
+   "runner": "omni",
+   "audio_s": 49.4,
+   "median_s": 2.909,
+   "runs": [
+    2.874,
+    2.909,
+    2.963
+   ],
+   "words": 162,
+   "text_start": "The Bright Mountain described the narrow village near the orchard. The Small Pai",
+   "rtf": 0.0588
+  },
+  {
+   "workload": "stt",
+   "model": "whisper-large-v3-turbo",
+   "runner": "whisper.cpp",
+   "audio_s": 49.4,
+   "median_s": 3.133,
+   "runs": [
+    3.1,
+    3.133,
+    3.141
+   ],
+   "words": 162,
+   "text_start": "The Bright Mountain described the narrow village near the orchard.\n The Small Pa",
+   "rtf": 0.0634
+  },
+  {
+   "workload": "stt",
+   "model": "whisper-large-v3-turbo",
+   "runner": "faster-whisper",
+   "audio_s": 49.4,
+   "median_s": 14.348,
+   "runs": [
+    14.124,
+    14.704,
+    14.348
+   ],
+   "words": 162,
+   "text_start": "The Bright Mountain described the narrow village near the orchard. The Small Pai",
+   "rtf": 0.2902
+  },
+  {
+   "workload": "stt",
+   "model": "whisper-large-v3-turbo",
+   "runner": "mlx-whisper",
+   "audio_s": 49.4,
+   "median_s": 2.978,
+   "runs": [
+    3.039,
+    2.938,
+    2.978
+   ],
+   "words": 162,
+   "text_start": "The Bright Mountain described the narrow village near the orchard. The Small Pai",
+   "rtf": 0.0602
+  }
+ ]
+}

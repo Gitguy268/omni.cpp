@@ -32,14 +32,23 @@ jobs:
       - name: Build
         run: |
           set -euo pipefail
-          brew install ninja
+          brew install ninja mlx
           sh scripts/deps.sh
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DOMNI_TESTS=OFF
-          cmake --build build --target omni-cli
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DOMNI_TESTS=OFF -DOMNI_SHARED=ON
+          cmake --build build --target omni-cli omni_shared
       - name: Package
         run: |
-          mkdir -p pkg/omni-macos-arm64 out
-          cp build/omni LICENSE NOTICE README.md pkg/omni-macos-arm64/
+          set -euo pipefail
+          d=pkg/omni-macos-arm64
+          mkdir -p $d/lib $d/include out
+          cp build/omni LICENSE NOTICE README.md $d/
+          cp build/libomni.dylib $d/lib/
+          cp include/omni.h $d/include/
+          # MLX ships with omni (MIT): the library and its Metal shaders, found next to each other.
+          mlx=$(brew --prefix mlx)/lib
+          cp "$mlx/libmlx.dylib" "$mlx/mlx.metallib" $d/lib/
+          install_name_tool -add_rpath @executable_path/lib $d/omni
+          install_name_tool -add_rpath @loader_path $d/lib/libomni.dylib
           tar -C pkg -czf out/omni-macos-arm64.tar.gz omni-macos-arm64
       - uses: actions/upload-artifact@v4
         with:
@@ -63,16 +72,51 @@ jobs:
           set -euo pipefail
           sudo apt-get update && sudo apt-get install -y ninja-build
           sh scripts/deps.sh
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DOMNI_TESTS=OFF -DGGML_OPENMP=OFF
-          cmake --build build --target omni-cli
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DOMNI_TESTS=OFF -DGGML_OPENMP=OFF -DOMNI_SHARED=ON
+          cmake --build build --target omni-cli omni_shared
       - name: Package
         run: |
-          mkdir -p pkg/omni-linux-x86_64 out
-          cp build/omni LICENSE NOTICE README.md pkg/omni-linux-x86_64/
+          d=pkg/omni-linux-x86_64
+          mkdir -p $d/lib $d/include out
+          cp build/omni LICENSE NOTICE README.md $d/
+          cp build/libomni.so $d/lib/
+          cp include/omni.h $d/include/
           tar -C pkg -czf out/omni-linux-x86_64.tar.gz omni-linux-x86_64
       - uses: actions/upload-artifact@v4
         with:
           name: rolling-linux
+          path: out/*
+          if-no-files-found: error
+  linux-arm:
+    name: omni for Linux (arm64, CPU)
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+          persist-credentials: false
+      - name: Build
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y ninja-build
+          sh scripts/deps.sh
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DOMNI_TESTS=OFF -DGGML_OPENMP=OFF -DOMNI_SHARED=ON
+          cmake --build build --target omni-cli omni_shared
+      - name: Package
+        run: |
+          d=pkg/omni-linux-arm64
+          mkdir -p $d/lib $d/include out
+          cp build/omni LICENSE NOTICE README.md $d/
+          cp build/libomni.so $d/lib/
+          cp include/omni.h $d/include/
+          tar -C pkg -czf out/omni-linux-arm64.tar.gz omni-linux-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rolling-linux-arm
           path: out/*
           if-no-files-found: error
   build:
@@ -199,7 +243,7 @@ jobs:
 
   publish:
     name: Update the rolling release
-    needs: [build, macos, linux]
+    needs: [build, macos, linux, linux-arm]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -222,7 +266,7 @@ jobs:
           mkdir -p out
           if [ -n "$(ls -A out)" ]; then (cd out && sha256sum -- * > SHA256SUMS.txt); fi
           ls -l out
-          notes="Built automatically from the latest commit on \`$BRANCH\` ([\`${SHA::7}\`](https://github.com/$GH_REPO/commit/$SHA), $(date -u '+%Y-%m-%d %H:%M UTC')). This release is replaced on every push, so it can change at any time. omni-macos-arm64.tar.gz and omni-linux-x86_64.tar.gz hold the omni command (macOS builds use Metal; the Linux build runs on the CPU). omni.cpp-web.zip is the browser version for offline use."
+          notes="Built automatically from the latest commit on \`$BRANCH\` ([\`${SHA::7}\`](https://github.com/$GH_REPO/commit/$SHA), $(date -u '+%Y-%m-%d %H:%M UTC')). This release is replaced on every push, so it can change at any time. omni-macos-arm64.tar.gz, omni-linux-x86_64.tar.gz and omni-linux-arm64.tar.gz hold the omni command, libomni for the Python and Rust bindings, and omni.h (macOS builds use Metal and MLX; the Linux builds run on the CPU). omni.cpp-web.zip is the browser version for offline use."
           # Point the tag at this commit (create it the first time).
           if gh api "repos/$GH_REPO/git/ref/tags/latest" > /dev/null 2>&1; then
             gh api -X PATCH "repos/$GH_REPO/git/refs/tags/latest" -f sha="$SHA" -F force=true > /dev/null

@@ -445,9 +445,16 @@ int cmd_serve(const json & options, const std::vector<std::string> & positional)
         v.data.assign(content.begin(), content.end());
         call.inputs.push_back(std::move(v));
         if (req.form.has_field("language")) call.options["language"] = req.form.get_field("language");
+        const bool verbose = req.form.has_field("response_format") && req.form.get_field("response_format") == "verbose_json";
         const RunResult r = run_on(m, call, [](const omni_event &) { return true; });
         if (r.status != OMNI_OK) return reply_error(res, r.error, http_status(r.status));
-        reply_json(res, {{"text", r.outputs.empty() ? "" : r.outputs[0].str()}});
+        json body = {{"text", r.outputs.empty() ? "" : r.outputs[0].str()}};
+        if (verbose) {
+            body["task"]     = "transcribe";
+            body["language"] = r.meta.value("language", "");
+            body["segments"] = r.meta.value("segments", json::array());
+        }
+        reply_json(res, body);
     });
 
     server.Post("/v1/audio/speech", [current](const httplib::Request & req, httplib::Response & res) {

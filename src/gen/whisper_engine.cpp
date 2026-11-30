@@ -77,6 +77,9 @@ public:
         wp.n_threads                     = threads_;
         wp.language                      = language.c_str();
         wp.translate                     = req.opt("translate", false);
+        // timestamps false skips the timestamp tokens: faster, but Whisper then tends to stop a
+        // window early and drop words, so it stays on unless asked.
+        wp.no_timestamps                 = !req.opt("timestamps", true);
         wp.print_progress                = false;
         wp.print_realtime                = false;
         wp.print_timestamps              = false;

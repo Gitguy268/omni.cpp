@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+#include <mutex>
+#include <map>
 #include "exec.h"
 
 #include <algorithm>
@@ -260,6 +262,33 @@ std::vector<Tensor> Executor::run_graph(const Graph & graph, const Scope * paren
         out.push_back(*t);
     }
     return out;
+}
+
+std::shared_ptr<void> constant_cache(const Ctx & c, size_t i, const char * tag,
+                                     const std::function<std::shared_ptr<void>()> & make) {
+    if (!c.has(i) || i >= c.node.in.size() || !c.in[i]->buf) return nullptr;
+    const auto & init = c.ex.model().graph.init;
+    auto         it   = init.find(c.node.in[i]);
+    if (it == init.end() || it->second.buf.get() != c.in[i]->buf.get()) return nullptr;
+    struct Entry {
+        std::weak_ptr<uint64_t> owner;
+        std::shared_ptr<void>   value;
+    };
+    static std::mutex                                                   mu;
+    static std::map<std::pair<const void *, std::string>, Entry>        cache;
+    const auto                                                          key = std::make_pair(static_cast<const void *>(c.in[i]->buf.get()), std::string(tag));
+    {
+        std::lock_guard<std::mutex> lock(mu);
+        auto                        e = cache.find(key);
+        if (e != cache.end() && !e->second.owner.expired()) return e->second.value;
+    }
+    std::shared_ptr<void> value = make();
+    std::lock_guard<std::mutex> lock(mu);
+    for (auto e = cache.begin(); e != cache.end();) {
+        e = e->second.owner.expired() ? cache.erase(e) : std::next(e);
+    }
+    cache[key] = Entry{c.in[i]->buf, value};
+    return value;
 }
 
 std::vector<Tensor> Executor::run(const std::map<std::string, Tensor> & feeds) {

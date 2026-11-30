@@ -178,6 +178,29 @@ target_include_directories(omni-cli PRIVATE third_party/llama.cpp/vendor)
 target_compile_definitions(omni-cli PRIVATE OMNI_LLAMA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/third_party/llama.cpp")
 target_link_libraries(omni-cli PRIVATE omni cpp-httplib)
 
+install(TARGETS omni-cli RUNTIME DESTINATION bin)
+install(FILES include/omni.h DESTINATION include)
+
+# libomni as a shared library, for the Python and Rust bindings. It exports only the omni_* C API;
+# llama.cpp, ggml and the rest stay inside. No versioned symlinks: the build dir may be on exFAT.
+option(OMNI_SHARED "also build libomni as a shared library (Python and Rust bindings)" OFF)
+if(OMNI_SHARED AND NOT MSVC)
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/omni_shared.c" "/* the code is in libomni.a */\n")
+    add_library(omni_shared SHARED "${CMAKE_CURRENT_BINARY_DIR}/generated/omni_shared.c")
+    set_target_properties(omni_shared PROPERTIES OUTPUT_NAME omni LINKER_LANGUAGE CXX)
+    if(APPLE)
+        target_link_libraries(omni_shared PRIVATE "-Wl,-force_load,$<TARGET_FILE:omni>" omni
+                              "-Wl,-exported_symbol,_omni_*")
+        set_target_properties(omni_shared PROPERTIES INSTALL_NAME_DIR "@rpath" BUILD_WITH_INSTALL_NAME_DIR ON)
+    else()
+        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/omni.map" "{ global: omni_*; local: *; };\n")
+        target_link_libraries(omni_shared PRIVATE "-Wl,--whole-archive" "$<TARGET_FILE:omni>" "-Wl,--no-whole-archive" omni
+                              "-Wl,--version-script=${CMAKE_CURRENT_BINARY_DIR}/generated/omni.map")
+    endif()
+    add_dependencies(omni_shared omni)
+    install(TARGETS omni_shared LIBRARY DESTINATION lib)
+endif()
+
 if(OMNI_TESTS)
     add_executable(onnx-runner tests/onnx_runner.cpp)
     target_include_directories(onnx-runner PRIVATE third_party/llama.cpp/vendor)

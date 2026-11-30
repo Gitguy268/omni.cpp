@@ -17,6 +17,10 @@ COLUMNS = {
     "stt": [("median_s", "seconds", -1), ("rtf", "real-time factor", -1)],
 }
 BAR = 0.03
+# The bar applies to speed. Memory is shown but not gated: macOS RSS leaves out GPU buffers.
+# Which weight format each runner reads; omni is held to the best runner of the same format.
+FORMAT = {"mlx-lm": "mlx", "omni-mlx-folder": "mlx", "mlx-whisper": "mlx", "faster-whisper": "ct2"}
+GATED = {"load_s", "p512_ttft_ms", "p512_decode_tps", "p4k_ttft_ms", "p4k_decode_tps", "multiturn_s", "median_s", "rtf"}
 
 
 def fmt(v):
@@ -59,16 +63,28 @@ def main():
                 if v is not None and v == best.get(key):
                     s = f"**{s}**"
                 cells.append(s)
-                if r["runner"].startswith("omni") and v is not None and key in best:
-                    b = best[key]
-                    worse = (b - v) / b if sign > 0 else (v - b) / b if b else 0
-                    if worse > BAR:
-                        misses.append(f"{work} {model}: {label} {fmt(v)} vs best {fmt(b)} ({worse * 100:.0f}% behind)")
             out.append(f"| {r['runner']} | " + " | ".join(cells) + f" | {r.get('error', '')} |")
+        # The bar: each omni row against the other runners that read the same weight format.
+        for mine, fmt_name in [("omni", "gguf"), ("omni-mlx-folder", "mlx")]:
+            me = next((r for r in rs if r["runner"] == mine), None)
+            rivals = [r for r in rs if FORMAT.get(r["runner"], "gguf") == fmt_name and not r["runner"].startswith("omni")]
+            if not me or not rivals:
+                continue
+            for key, label, sign in cols:
+                v = me.get(key)
+                vals = [r[key] for r in rivals if r.get(key) is not None]
+                if v is None or not vals or key not in GATED:
+                    continue
+                b = max(vals) if sign > 0 else min(vals)
+                worse = (b - v) / b if sign > 0 else ((v - b) / b if b else 0)
+                if worse > BAR:
+                    who = next(r["runner"] for r in rivals if r.get(key) == b)
+                    misses.append(f"{work} {model}, {mine} ({fmt_name}): {label} {fmt(v)} vs {who} {fmt(b)} "
+                                  f"({worse * 100:.0f}% behind)")
         out.append("")
     out.append("## Where omni is not yet within the bar")
     out.append("")
-    out += [f"- {m}" for m in misses] or ["- Nowhere: omni is the fastest, or within 3% of it, in every column."]
+    out += [f"- {m}" for m in misses] or ["- Nowhere: on the same weights, omni is the fastest, or within 3% of it, in every speed column."]
     print("\n".join(out))
 
 

@@ -152,8 +152,22 @@ class Omni(Server):
     def health(self):
         return self.base + "/v1/health"
 
+    options = {"ctx": 8192}
+
     def after_start(self):
-        http(self.base + "/v1/load", {"path": os.path.basename(self.model), "options": {"ctx": 8192}})
+        http(self.base + "/v1/load", {"path": os.path.basename(self.model), "options": self.options})
+
+
+class OmniLlama(Omni):
+    """omni forced onto its llama.cpp backend (the default picks MLX for Llama and Qwen on Apple silicon)."""
+    name = "omni-llama.cpp"
+    options = {"ctx": 8192, "backend": "llama"}
+
+
+class OmniMlx(Omni):
+    """omni reading the same MLX folder mlx-lm reads."""
+    name = "omni-mlx-folder"
+    fmt = "mlx"
 
 
 class LlamaServer(Server):
@@ -218,6 +232,9 @@ class Ollama(Server):
             with open(mf, "w") as f:
                 f.write(f"FROM {self.model}\n")
             subprocess.run(["ollama", "create", self.tag, "-f", mf], check=True, stdout=subprocess.DEVNULL)
+        # Loading happens on the first request; an empty prompt loads the model and returns.
+        http(self.base + "/api/generate", {"model": self.tag, "prompt": "", "keep_alive": "10m",
+                                           "options": {"num_ctx": 8192}})
 
     def stop(self):
         try:
@@ -227,7 +244,8 @@ class Ollama(Server):
         time.sleep(1)
 
     def pid(self):
-        out = subprocess.run(["pgrep", "-f", "ollama runner"], capture_output=True, text=True).stdout.split()
+        out = subprocess.run(["pgrep", "-f", "ollama runner"], capture_output=True, text=True).stdout.split() or \
+            subprocess.run(["pgrep", "-f", "ollama serve"], capture_output=True, text=True).stdout.split()
         return int(out[0]) if out else 0
 
     def request(self, messages, max_tokens):
@@ -237,7 +255,7 @@ class Ollama(Server):
             "options": {"num_ctx": 8192, "num_predict": max_tokens, "temperature": 0, "seed": 1}}
 
 
-RUNNERS = {r.name: r for r in [Omni, LlamaServer, Ollama, LlamaCppPython, Shimmy, MlxLm]}
+RUNNERS = {r.name: r for r in [Omni, OmniLlama, OmniMlx, LlamaServer, Ollama, LlamaCppPython, Shimmy, MlxLm]}
 
 
 def stream(url, body):

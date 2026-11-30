@@ -879,10 +879,70 @@ void op_dynamic_quantize(Ctx & c) {
 
 // Integer matrix multiply with numpy batch broadcasting; zero points are scalar for A and
 // scalar or per column for B.
-Tensor matmul_integer(const Tensor & a, const Tensor & b, const Tensor * za, const Tensor * zb) {
+// B (a 2-D weight) minus its zero point, as floats, and its largest magnitude.
+struct IntWeights {
+    std::vector<float> f;
+    int32_t            max = 0;
+};
+
+std::shared_ptr<IntWeights> int_weights(const Tensor & b, const Tensor * zb) {
+    const int64_t k = b.shape[0], n = b.shape[1];
+    std::vector<int32_t> zero(size_t(n), 0);
+    if (zb) {
+        const auto z = to_vector<int32_t>(*zb);
+        for (int64_t i = 0; i < n; i++) zero[size_t(i)] = z.size() == 1 ? z[0] : z.at(size_t(i));
+    }
+    auto       w  = std::make_shared<IntWeights>();
+    const auto vb = to_vector<int32_t>(b);
+    w->f.resize(size_t(k * n));
+    for (int64_t i = 0; i < k * n; i++) {
+        const int32_t v = vb[size_t(i)] - zero[size_t(i % n)];
+        w->f[size_t(i)] = float(v);
+        w->max          = std::max(w->max, std::abs(v));
+    }
+    return w;
+}
+
+Tensor matmul_integer(const Tensor & a, const Tensor & b, const Tensor * za, const Tensor * zb, const Ctx * c = nullptr,
+                      size_t b_input = 1) {
     if (a.rank() < 2 || b.rank() < 2) fail(OMNI_ERR_UNSUPPORTED, "MatMulInteger: vectors are not supported");
     const int64_t m = a.shape[a.rank() - 2], k = a.shape.back(), k2 = b.shape[b.rank() - 2], n = b.shape.back();
     if (k != k2) fail(OMNI_ERR_RUN, "MatMulInteger: inner dimensions differ");
+    if (b.rank() == 2 && (!zb || zb->size() == 1 || zb->size() == n)) {
+        // Weights: converted once and kept. The product runs as float matrix multiplies over slices
+        // of k short enough that every partial sum is an exact float integer, so the int32 result
+        // is the same as the integer loop's, at the speed of the float multiply (AMX on Apple).
+        std::shared_ptr<IntWeights> w;
+        if (c) {
+            w = std::static_pointer_cast<IntWeights>(constant_cache(*c, b_input, "matmul-integer-b", [&] {
+                return std::static_pointer_cast<void>(int_weights(b, zb));
+            }));
+        }
+        if (!w) w = int_weights(b, zb);
+        const int32_t zero_a = za ? at<int32_t>(*za, 0) : 0;
+        const auto    va     = to_vector<int32_t>(a);
+        const int64_t rows   = int64_t(va.size()) / k;
+        std::vector<float> fa(va.size());
+        int32_t max_a = 0;
+        for (size_t i = 0; i < va.size(); i++) {
+            const int32_t v = va[i] - zero_a;
+            fa[i]           = float(v);
+            max_a           = std::max(max_a, std::abs(v));
+        }
+        const int64_t bound = std::max<int64_t>(1, int64_t(max_a) * w->max);
+        const int64_t slice = std::min<int64_t>(k, std::max<int64_t>(1, ((int64_t(1) << 24) - 1) / bound));
+        std::vector<int64_t> shape(a.shape.begin(), a.shape.end() - 1);
+        shape.push_back(n);
+        Tensor y = Tensor::make(INT32, shape);
+        int32_t * out = y.ptr<int32_t>();
+        std::vector<float> part(size_t(rows * n));
+        for (int64_t k0 = 0; k0 < k; k0 += slice) {
+            const int64_t kc = std::min(slice, k - k0);
+            gemm_f32(false, false, rows, n, kc, 1.0f, fa.data() + k0, k, w->f.data() + k0 * n, n, 0.0f, part.data(), n);
+            for (int64_t j = 0; j < rows * n; j++) out[j] += int32_t(std::lrint(part[size_t(j)]));
+        }
+        return y;
+    }
     const std::vector<int64_t> ba(a.shape.begin(), a.shape.end() - 2), bb(b.shape.begin(), b.shape.end() - 2);
     const auto batch = broadcast_shape(ba, bb, "MatMulInteger");
     std::vector<int64_t> shape = batch;
@@ -970,12 +1030,13 @@ Tensor requantize(const Tensor & acc, double scale, int64_t channel_axis, const 
 }
 
 void op_matmul_integer(Ctx & c) {
-    c.output(0, matmul_integer(c.input(0), c.input(1), c.has(2) ? &c.input(2) : nullptr, c.has(3) ? &c.input(3) : nullptr));
+    c.output(0, matmul_integer(c.input(0), c.input(1), c.has(2) ? &c.input(2) : nullptr, c.has(3) ? &c.input(3) : nullptr,
+                               &c, 1));
 }
 
 void op_qlinear_matmul(Ctx & c) {
     // a, a_scale, a_zero, b, b_scale, b_zero, y_scale, y_zero
-    const Tensor acc = matmul_integer(c.input(0), c.input(3), &c.input(2), &c.input(5));
+    const Tensor acc = matmul_integer(c.input(0), c.input(3), &c.input(2), &c.input(5), &c, 3);
     const double s = double(at<float>(c.input(1), 0)) / at<float>(c.input(6), 0);
     const auto b_scale = to_vector<double>(c.input(4));
     c.output(0, requantize(acc, s, int64_t(acc.rank()) - 1, b_scale, at<double>(c.input(7), 0), c.input(7).dtype));

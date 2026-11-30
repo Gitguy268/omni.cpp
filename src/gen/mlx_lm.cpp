@@ -1,7 +1,7 @@
 // Text generation on MLX for GGUF decoder models. See mlx_lm.h.
 //
 // Weights are converted from GGUF blocks to MLX's affine quantization when the model is loaded.
-// Q4_0, Q4_1, Q8_0 and Q4_K map onto MLX groups of 32 exactly (the same numbers, repacked);
+// Q4_0, Q4_1 and Q8_0 map onto MLX groups of 32 exactly; Q4_K too, up to rounding its scales to 16 bits;
 // other block types are expanded and quantized again to the nearest MLX bit width.
 // The decoder follows mlx-lm (MIT, Apple) for Llama and Qwen.
 // SPDX-License-Identifier: MIT
@@ -20,6 +20,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <map>
 #include <limits>
 #include <optional>
@@ -50,6 +51,16 @@ std::unique_ptr<MlxLm> open_mlx_lm(const std::string &, const nlohmann::json &, 
 
 double mlx_repack_error(const std::string &, int *) {
     return -1;
+}
+
+std::unique_ptr<MlxLm> open_mlx_folder(const std::string &, const nlohmann::json &, int, std::string & why) {
+    why = "this build has no MLX";
+    return nullptr;
+}
+
+std::string mlx_folder_vocab(const std::string &, std::string & why) {
+    why = "this build has no MLX";
+    return "";
 }
 
 #else
@@ -155,6 +166,22 @@ void parallel_rows(int64_t rows, const std::function<void(int64_t, int64_t)> & f
     }
     for (auto & th : pool) th.join();
 }
+
+// Page-aligned memory that MLX adopts without copying (Metal wraps it in place).
+struct Owned {
+    void * p = nullptr;
+    explicit Owned(size_t bytes) {
+        const size_t page = 16384;
+        if (posix_memalign(&p, page, std::max(page, (bytes + page - 1) / page * page)) != 0) throw std::bad_alloc();
+    }
+    template <typename T> T * as() { return static_cast<T *>(p); }
+    A take(mx::Shape shape, mx::Dtype dtype) {
+        void * q = p;
+        p        = nullptr;
+        return A(q, std::move(shape), dtype, [](void * d) { free(d); });
+    }
+    ~Owned() { free(p); }
+};
 
 // Packs 32 values of `bits` (4 or 8) into MLX's little-endian uint32 words.
 inline void pack32(const uint8_t * v, int bits, uint32_t * out) {
@@ -308,50 +335,76 @@ struct Loader {
             return l;
         }
         if (bits && cols % 32 == 0) {
-            const int64_t         groups = cols / 32;
-            std::vector<uint32_t> wq(rows * groups * bits);
-            std::vector<float>    sc(rows * groups), bi(rows * groups);
-            const uint8_t *       p  = f.bytes(base + ".weight");
-            const size_t          rb = ggml_row_size(t->type, cols);
+            const int64_t   groups = cols / 32;
+            Owned           wq(rows * groups * bits * 4), sc(rows * groups * 2), bi(rows * groups * 2);
+            const uint8_t * p  = f.bytes(base + ".weight");
+            const size_t    rb = ggml_row_size(t->type, cols);
             parallel_rows(rows, [&](int64_t a, int64_t b) {
+                std::vector<float> s(groups), o(groups);
                 for (int64_t r = a; r < b; r++) {
-                    repack_row(t->type, p + r * rb, cols, wq.data() + r * groups * bits, sc.data() + r * groups,
-                               bi.data() + r * groups);
+                    repack_row(t->type, p + r * rb, cols, wq.as<uint32_t>() + r * groups * bits, s.data(), o.data());
+                    for (int64_t g = 0; g < groups; g++) {
+                        sc.as<uint16_t>()[r * groups + g] = ggml_fp32_to_fp16(s[g]);
+                        bi.as<uint16_t>()[r * groups + g] = ggml_fp32_to_fp16(o[g]);
+                    }
                 }
             });
-            l.w      = A(wq.data(), {int(rows), int(groups * bits)}, mx::uint32);
-            l.scales = mx::astype(A(sc.data(), {int(rows), int(groups)}, mx::float32), dt);
-            l.biases = mx::astype(A(bi.data(), {int(rows), int(groups)}, mx::float32), dt);
+            l.w      = wq.take({int(rows), int(groups * bits)}, mx::uint32);
+            l.scales = mx::astype(sc.take({int(rows), int(groups)}, mx::float16), dt);
+            l.biases = mx::astype(bi.take({int(rows), int(groups)}, mx::float16), dt);
             l.bits   = bits;
             l.gs     = 32;
-            mx::eval({*l.w, *l.scales, *l.biases});
             return l;
         }
-        // Other block types: expand to floats and quantize again on the GPU, a slice of rows at a
-        // time so a large embedding table never sits in memory as 32-bit floats.
+        // Other block types: expanded with ggml and quantized again for MLX in the same pass, on
+        // all cores. MLX packs any bit width as a little-endian bit stream in 32-bit words.
         const int       q  = requant_bits(t->type);
         const int       gs = cols % 64 == 0 ? 64 : 32;
+        const int64_t   groups = cols / gs, words = cols * q / 32;
         const auto *    tr = ggml_get_type_traits(t->type);
         const uint8_t * p  = f.bytes(base + ".weight");
         const size_t    rb = ggml_row_size(t->type, cols);
-        const int64_t   step = std::max<int64_t>(1, (int64_t(64) << 20) / (cols * 4));
-        std::vector<A>  ws, ss, bs;
-        std::vector<float> buf;
-        for (int64_t r0 = 0; r0 < rows; r0 += step) {
-            const int64_t n = std::min(step, rows - r0);
-            buf.resize(n * cols);
-            parallel_rows(n, [&](int64_t a, int64_t b) {
-                for (int64_t r = a; r < b; r++) tr->to_float(p + (r0 + r) * rb, buf.data() + r * cols, cols);
-            });
-            auto part = mx::quantize(mx::astype(A(buf.data(), {int(n), int(cols)}, mx::float32), dt), gs, q);
-            mx::eval(part);
-            ws.push_back(part[0]), ss.push_back(part[1]), bs.push_back(part[2]);
-        }
-        l.w      = ws.size() == 1 ? ws[0] : mx::concatenate(ws, 0);
-        l.scales = ss.size() == 1 ? ss[0] : mx::concatenate(ss, 0);
-        l.biases = bs.size() == 1 ? bs[0] : mx::concatenate(bs, 0);
+        Owned wqo(rows * words * 4), sco(rows * groups * 2), bio(rows * groups * 2);
+        uint32_t * wq = wqo.as<uint32_t>();
+        uint16_t * sc = sco.as<uint16_t>();
+        uint16_t * bi = bio.as<uint16_t>();
+        parallel_rows(rows, [&](int64_t a, int64_t b) {
+            std::vector<float> row(cols);
+            const float        top = float((1 << q) - 1);
+            for (int64_t r = a; r < b; r++) {
+                tr->to_float(p + r * rb, row.data(), cols);
+                uint32_t * out = wq + r * words;
+                uint64_t   acc = 0;
+                int        nbits = 0, w = 0;
+                for (int64_t g = 0; g < groups; g++) {
+                    const float * v  = row.data() + g * gs;
+                    float         lo = v[0], hi = v[0];
+                    for (int i = 1; i < gs; i++) lo = std::min(lo, v[i]), hi = std::max(hi, v[i]);
+                    // Like MLX: the edge with the larger magnitude is the one stored exactly.
+                    float scale = (hi - lo) / top, bias = lo;
+                    if (std::fabs(lo) > std::fabs(hi)) scale = (lo - hi) / top, bias = hi;
+                    sc[r * groups + g] = ggml_fp32_to_fp16(scale);
+                    bi[r * groups + g] = ggml_fp32_to_fp16(bias);
+                    scale = ggml_fp16_to_fp32(sc[r * groups + g]);
+                    bias  = ggml_fp16_to_fp32(bi[r * groups + g]);
+                    const float inv = scale != 0 ? 1.0f / scale : 0.0f;
+                    for (int i = 0; i < gs; i++) {
+                        const float u = std::nearbyint((v[i] - bias) * inv);
+                        acc |= uint64_t(uint32_t(std::min(top, std::max(0.0f, u)))) << nbits;
+                        nbits += q;
+                        if (nbits >= 32) {
+                            out[w++] = uint32_t(acc);
+                            acc >>= 32;
+                            nbits -= 32;
+                        }
+                    }
+                }
+            }
+        });
+        l.w      = wqo.take({int(rows), int(words)}, mx::uint32);
+        l.scales = mx::astype(sco.take({int(rows), int(groups)}, mx::float16), dt);
+        l.biases = mx::astype(bio.take({int(rows), int(groups)}, mx::float16), dt);
         l.bits = q, l.gs = gs;
-        mx::eval({*l.w, *l.scales, *l.biases});
         requant_note = std::string(ggml_type_name(t->type)) + " requantized to " + std::to_string(q) + "-bit";
         return l;
     }
@@ -428,7 +481,136 @@ public:
             layers_.push_back(std::move(L));
         }
         note_ = ld.requant_note;
+        finish();
+    }
+
+    // An MLX folder (config.json + safetensors), as mlx-lm reads it: the weights are used as they are.
+    Lm(const std::string & dir, const nlohmann::json & cfg, const nlohmann::json & options, int n_ctx) {
+        arch_ = cfg.value("model_type", std::string());
+        std::unordered_map<std::string, A> W;
+        std::vector<std::string>           files;
+        std::ifstream                      idx(dir + "/model.safetensors.index.json");
+        if (idx) {
+            const auto j = nlohmann::json::parse(idx);
+            for (const auto & [k, v] : j.at("weight_map").items()) {
+                const std::string f = v.get<std::string>();
+                if (std::find(files.begin(), files.end(), f) == files.end()) files.push_back(f);
+            }
+        } else {
+            files.push_back("model.safetensors");
+        }
+        for (const auto & f : files) {
+            auto loaded = mx::load_safetensors(dir + "/" + f);
+            for (auto & [k, v] : loaded.first) W.insert_or_assign(k, v);
+        }
+        const nlohmann::json q = cfg.contains("quantization") ? cfg["quantization"]
+                                                             : cfg.value("quantization_config", nlohmann::json::object());
+        if (q.value("mode", std::string("affine")) != "affine") {
+            fail(OMNI_ERR_UNSUPPORTED, "MLX quantization mode " + q.value("mode", std::string()) + " is not supported yet");
+        }
+        auto has = [&](const std::string & n) { return W.count(n) > 0; };
+        // The compute type follows the weights: the type of the scales, or of the float weights.
+        const std::string emb = has("model.embed_tokens.scales") ? "model.embed_tokens.scales" : "model.embed_tokens.weight";
+        if (!has(emb)) fail(OMNI_ERR_FORMAT, "model.embed_tokens is missing");
+        dt_ = W.at(emb).dtype();
+        if (dt_ != mx::float16 && dt_ != mx::bfloat16) dt_ = mx::float16;
+        auto lin = [&](const std::string & base) {
+            Lin l;
+            if (!has(base + ".weight")) fail(OMNI_ERR_FORMAT, "missing tensor " + base + ".weight");
+            if (has(base + ".scales")) {
+                l.w      = W.at(base + ".weight");
+                l.scales = mx::astype(W.at(base + ".scales"), dt_);
+                l.biases = mx::astype(W.at(base + ".biases"), dt_);
+                l.bits   = q.value("bits", 4);
+                l.gs     = q.value("group_size", 64);
+                if (q.contains(base) && q[base].is_object()) {
+                    l.bits = q[base].value("bits", l.bits);
+                    l.gs   = q[base].value("group_size", l.gs);
+                }
+            } else {
+                l.w = mx::astype(W.at(base + ".weight"), dt_);
+            }
+            if (has(base + ".bias")) l.bias = mx::astype(W.at(base + ".bias"), dt_);
+            return l;
+        };
+        auto flt = [&](const std::string & n) {
+            if (!has(n)) fail(OMNI_ERR_FORMAT, "missing tensor " + n);
+            return mx::astype(W.at(n), dt_);
+        };
+        n_layer_ = cfg.value("num_hidden_layers", 0);
+        n_embd_  = cfg.value("hidden_size", 0);
+        n_head_  = cfg.value("num_attention_heads", 0);
+        n_kv_    = cfg.value("num_key_value_heads", n_head_);
+        hd_      = cfg.contains("head_dim") && cfg["head_dim"].is_number() ? cfg["head_dim"].get<int>()
+                                                                          : (n_head_ ? n_embd_ / n_head_ : 0);
+        rope_d_  = hd_;
+        eps_     = cfg.value("rms_norm_eps", 1e-6f);
+        base_    = cfg.value("rope_theta", 10000.0f);
+        traditional_ = false; // Hugging Face layout keeps q and k in NeoX order
+        const int train = cfg.value("max_position_embeddings", 4096);
+        n_ctx_          = n_ctx > 0 ? std::min(n_ctx, train) : std::min(train, 8192);
+        if (cfg.contains("rope_scaling") && cfg["rope_scaling"].is_object()) {
+            const auto &      rs   = cfg["rope_scaling"];
+            const std::string type = rs.value("rope_type", rs.value("type", std::string("default")));
+            if (type == "llama3") {
+                // Same formula as mlx-lm's Llama3RoPE.
+                const float factor = rs.value("factor", 1.0f), lo = rs.value("low_freq_factor", 1.0f),
+                            hi = rs.value("high_freq_factor", 4.0f);
+                const float old = rs.value("original_max_position_embeddings", 8192.0f);
+                std::vector<float> fr(rope_d_ / 2);
+                for (int i = 0; i < rope_d_ / 2; i++) {
+                    float       f  = std::pow(base_, 2.0f * i / rope_d_);
+                    const float wl = 2.0f * float(M_PI) * f;
+                    if (wl > old / lo) {
+                        f *= factor;
+                    } else if (wl > old / hi) {
+                        const float sm = (old / wl - lo) / (hi - lo);
+                        f              = f / ((1 - sm) / factor + sm);
+                    }
+                    fr[i] = f;
+                }
+                freqs_ = A(fr.data(), {rope_d_ / 2}, mx::float32);
+            } else if (type != "default") {
+                fail(OMNI_ERR_UNSUPPORTED, "rope scaling \"" + type + "\" is not done on MLX yet");
+            }
+        }
+        tok_      = lin("model.embed_tokens");
+        out_      = has("lm_head.weight") ? lin("lm_head") : tok_;
+        out_norm_ = flt("model.norm.weight");
+        for (int i = 0; i < n_layer_; i++) {
+            const std::string p = "model.layers." + std::to_string(i) + ".";
+            Layer L{flt(p + "input_layernorm.weight"), flt(p + "post_attention_layernorm.weight")};
+            if (has(p + "self_attn.q_norm.weight")) {
+                L.q_norm = flt(p + "self_attn.q_norm.weight");
+                L.k_norm = flt(p + "self_attn.k_norm.weight");
+            }
+            L.q    = lin(p + "self_attn.q_proj");
+            L.k    = lin(p + "self_attn.k_proj");
+            L.v    = lin(p + "self_attn.v_proj");
+            L.o    = lin(p + "self_attn.o_proj");
+            L.gate = lin(p + "mlp.gate_proj");
+            L.up   = lin(p + "mlp.up_proj");
+            L.down = lin(p + "mlp.down_proj");
+            layers_.push_back(std::move(L));
+        }
+        std::vector<A> weights;
+        for (auto & [k, v] : W) weights.push_back(v);
+        mx::eval(weights);
+        finish();
+    }
+
+    void finish() {
         std::vector<A> all = {out_norm_};
+        auto           add = [&](const Lin & l) {
+            for (const auto * a : {&l.w, &l.scales, &l.biases, &l.bias}) {
+                if (*a) all.push_back(**a);
+            }
+        };
+        add(tok_);
+        add(out_);
+        for (auto & L : layers_) {
+            for (const Lin * l : {&L.q, &L.k, &L.v, &L.o, &L.gate, &L.up, &L.down}) add(*l);
+        }
         for (auto & L : layers_) {
             all.push_back(L.attn_norm);
             all.push_back(L.ffn_norm);
@@ -698,6 +880,154 @@ std::unique_ptr<MlxLm> open_mlx_lm(const std::string & path, const nlohmann::jso
         }
     }
     return std::unique_ptr<MlxLm>(new Lm(f, arch, options, n_ctx));
+}
+
+static nlohmann::json read_json(const std::string & path) {
+    std::ifstream in(path);
+    if (!in) return nullptr;
+    return nlohmann::json::parse(in, nullptr, false);
+}
+
+std::unique_ptr<MlxLm> open_mlx_folder(const std::string & dir, const nlohmann::json & options, int n_ctx,
+                                       std::string & why) {
+    if (!mx::metal::is_available()) {
+        why = "Metal is not available";
+        return nullptr;
+    }
+    const auto cfg = read_json(dir + "/config.json");
+    if (!cfg.is_object()) {
+        why = "config.json is missing or not JSON";
+        return nullptr;
+    }
+    const std::string type = cfg.value("model_type", std::string());
+    if (type != "llama" && type != "qwen2" && type != "qwen3") {
+        why = "MLX folders of type llama, qwen2 and qwen3 run; this one is " + type;
+        return nullptr;
+    }
+    try {
+        return std::unique_ptr<MlxLm>(new Lm(dir, cfg, options, n_ctx));
+    } catch (const Error & e) {
+        why = e.what();
+        return nullptr;
+    }
+}
+
+std::string mlx_folder_vocab(const std::string & dir, std::string & why) {
+    const auto cfg = read_json(dir + "/config.json");
+    const auto tj  = read_json(dir + "/tokenizer.json");
+    auto       tc  = read_json(dir + "/tokenizer_config.json");
+    if (!cfg.is_object() || !tj.is_object()) {
+        why = "the folder needs config.json and tokenizer.json";
+        return "";
+    }
+    if (!tc.is_object()) tc = nlohmann::json::object();
+    const auto & model = tj.value("model", nlohmann::json::object());
+    if (model.value("type", std::string()) != "BPE") {
+        why = "only byte-level BPE tokenizers (Llama 3, Qwen) are read from folders";
+        return "";
+    }
+    struct stat st {};
+    stat((dir + "/tokenizer.json").c_str(), &st);
+    const char *      home  = std::getenv("HOME");
+    const std::string cache = std::string(home ? home : "/tmp") + "/Library/Caches/omni/vocab";
+    const std::string id    = std::to_string(std::hash<std::string>{}(dir + "|" + std::to_string(st.st_size) + "|" +
+                                                                    std::to_string(st.st_mtime) + "|v1"));
+    const std::string out   = cache + "/" + id + ".gguf";
+    if (access(out.c_str(), R_OK) == 0) return out;
+    for (size_t i = 1; i <= cache.size(); i++) {
+        if (i == cache.size() || cache[i] == '/') mkdir(cache.substr(0, i).c_str(), 0755);
+    }
+
+    const std::string arch = cfg.value("model_type", std::string());
+    int               n    = cfg.value("vocab_size", 0);
+    for (const auto & [tok, idv] : model.at("vocab").items()) n = std::max(n, idv.get<int>() + 1);
+    for (const auto & a : tj.value("added_tokens", nlohmann::json::array())) n = std::max(n, a.value("id", 0) + 1);
+    std::vector<std::string> tokens(n);
+    std::vector<int32_t>     types(n, 5); // unused
+    for (const auto & [tok, idv] : model.at("vocab").items()) {
+        tokens[idv.get<int>()] = tok;
+        types[idv.get<int>()]  = 1;
+    }
+    for (const auto & a : tj.value("added_tokens", nlohmann::json::array())) {
+        const int i = a.value("id", 0);
+        tokens[i]   = a.value("content", std::string());
+        types[i]    = a.value("special", false) ? 3 : 4;
+    }
+    for (int i = 0; i < n; i++) {
+        if (tokens[i].empty()) tokens[i] = "[PAD" + std::to_string(i) + "]";
+    }
+    std::vector<std::string> merges;
+    for (const auto & m : model.value("merges", nlohmann::json::array())) {
+        merges.push_back(m.is_string() ? m.get<std::string>()
+                                       : m.at(0).get<std::string>() + " " + m.at(1).get<std::string>());
+    }
+    auto token_id = [&](const nlohmann::json & v) -> int {
+        const std::string t = v.is_string() ? v.get<std::string>() : v.is_object() ? v.value("content", "") : "";
+        for (int i = 0; i < n && !t.empty(); i++) {
+            if (tokens[i] == t) return i;
+        }
+        return -1;
+    };
+    std::string tmpl;
+    if (tc.contains("chat_template")) {
+        const auto & c = tc["chat_template"];
+        if (c.is_string()) {
+            tmpl = c.get<std::string>();
+        } else if (c.is_array()) {
+            for (const auto & e : c) {
+                if (e.value("name", "") == "default") tmpl = e.value("template", "");
+            }
+        }
+    }
+    if (tmpl.empty()) {
+        std::ifstream jf(dir + "/chat_template.jinja");
+        tmpl.assign(std::istreambuf_iterator<char>(jf), {});
+    }
+
+    gguf_context * g = gguf_init_empty();
+    auto           k = [&](const char * s) { return arch + "." + s; };
+    const int      n_head = cfg.value("num_attention_heads", 1);
+    const int      hd     = cfg.contains("head_dim") && cfg["head_dim"].is_number() ? cfg["head_dim"].get<int>()
+                                                                                    : cfg.value("hidden_size", 0) / n_head;
+    gguf_set_val_str(g, "general.architecture", arch.c_str());
+    gguf_set_val_str(g, "general.name", "vocabulary of an MLX folder");
+    gguf_set_val_u32(g, k("context_length").c_str(), cfg.value("max_position_embeddings", 4096));
+    gguf_set_val_u32(g, k("embedding_length").c_str(), cfg.value("hidden_size", 0));
+    gguf_set_val_u32(g, k("block_count").c_str(), cfg.value("num_hidden_layers", 0));
+    gguf_set_val_u32(g, k("feed_forward_length").c_str(), cfg.value("intermediate_size", 0));
+    gguf_set_val_u32(g, k("attention.head_count").c_str(), n_head);
+    gguf_set_val_u32(g, k("attention.head_count_kv").c_str(), cfg.value("num_key_value_heads", n_head));
+    gguf_set_val_u32(g, k("attention.key_length").c_str(), hd);
+    gguf_set_val_u32(g, k("attention.value_length").c_str(), hd);
+    gguf_set_val_u32(g, k("rope.dimension_count").c_str(), hd);
+    gguf_set_val_f32(g, k("attention.layer_norm_rms_epsilon").c_str(), cfg.value("rms_norm_eps", 1e-6f));
+    gguf_set_val_f32(g, k("rope.freq_base").c_str(), cfg.value("rope_theta", 10000.0f));
+    gguf_set_val_u32(g, k("vocab_size").c_str(), n);
+    gguf_set_val_str(g, "tokenizer.ggml.model", "gpt2");
+    gguf_set_val_str(g, "tokenizer.ggml.pre", arch == "llama" ? "llama-bpe" : "qwen2");
+    std::vector<const char *> tp, mp;
+    for (const auto & t : tokens) tp.push_back(t.c_str());
+    for (const auto & m : merges) mp.push_back(m.c_str());
+    gguf_set_arr_str(g, "tokenizer.ggml.tokens", tp.data(), tp.size());
+    gguf_set_arr_data(g, "tokenizer.ggml.token_type", GGUF_TYPE_INT32, types.data(), types.size());
+    gguf_set_arr_str(g, "tokenizer.ggml.merges", mp.data(), mp.size());
+    const int bos = tc.contains("bos_token") ? token_id(tc["bos_token"]) : -1;
+    const int eos = tc.contains("eos_token") ? token_id(tc["eos_token"]) : -1;
+    if (bos >= 0) gguf_set_val_u32(g, "tokenizer.ggml.bos_token_id", bos);
+    if (eos >= 0) gguf_set_val_u32(g, "tokenizer.ggml.eos_token_id", eos);
+    const int pad = tc.contains("pad_token") ? token_id(tc["pad_token"]) : -1;
+    if (pad >= 0) gguf_set_val_u32(g, "tokenizer.ggml.padding_token_id", pad);
+    // Llama 3 prepends <|begin_of_text|> through its post-processor; Qwen adds nothing.
+    gguf_set_val_bool(g, "tokenizer.ggml.add_bos_token", tc.value("add_bos_token", arch == "llama" && bos >= 0));
+    if (!tmpl.empty()) gguf_set_val_str(g, "tokenizer.chat_template", tmpl.c_str());
+    const std::string tmp = out + ".part";
+    const bool        ok  = gguf_write_to_file(g, tmp.c_str(), false);
+    gguf_free(g);
+    if (!ok || rename(tmp.c_str(), out.c_str()) != 0) {
+        why = "could not write " + out;
+        return "";
+    }
+    return out;
 }
 
 #endif

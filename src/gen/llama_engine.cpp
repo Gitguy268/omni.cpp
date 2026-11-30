@@ -60,6 +60,24 @@ public:
         // Llama and Qwen chat models run on MLX when this build has it and the model fits its path;
         // llama.cpp still reads the vocabulary and the chat template. backend: auto | mlx | llama.
         const std::string backend = options.value("backend", std::string("auto"));
+        if (probe.value("mlx_folder", false)) {
+            // A folder of MLX or Hugging Face weights: MLX only, with a vocabulary file for llama.cpp.
+            folder_ = true;
+            if (backend == "llama") {
+                fail(OMNI_ERR_UNSUPPORTED, "a weights folder runs on MLX only; for llama.cpp convert it first: omni convert");
+            }
+            std::string why;
+            mlx_ = open_mlx_folder(path, options, options.value("ctx", 0), why);
+            if (!mlx_) {
+                fail(OMNI_ERR_UNSUPPORTED, "MLX cannot run this folder: " + why);
+            }
+            path_ = mlx_folder_vocab(path, why);
+            if (path_.empty()) {
+                fail(OMNI_ERR_FORMAT, why);
+            }
+            load(true);
+            return;
+        }
         std::string mm = options.value("mmproj", std::string());
         if (mm.empty()) mm = probe.value("mmproj", std::string());
         if ((backend == "auto" || backend == "mlx") && (mm.empty() || mm == "none") && !std::getenv("OMNI_NO_MLX")) {
@@ -419,6 +437,10 @@ private:
 
     // Moves a model from MLX to llama.cpp, for what only llama.cpp does (grammars, penalties).
     void leave_mlx() {
+        if (folder_) {
+            fail(OMNI_ERR_UNSUPPORTED, "grammars, JSON schemas and repeat penalties need llama.cpp, so a GGUF file; "
+                                       "this weights folder runs on MLX only");
+        }
         log_message(2, "omni: this request needs llama.cpp; reloading the model there");
         mlx_.reset();
         tmpls_.reset();
@@ -930,6 +952,7 @@ private:
     std::vector<llama_token>  cached_; // tokens currently in the context, text-only runs
     llama_pos                 n_past_ = 0;
     std::unique_ptr<MlxLm>    mlx_;
+    bool                      folder_ = false;
     std::string               path_;
     json                      options_, probe_;
 };

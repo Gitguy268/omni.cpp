@@ -46,8 +46,16 @@ std::string mlx_version();
 std::unique_ptr<MlxLm> open_mlx_lm(const std::string & gguf_path, const nlohmann::json & options, int n_ctx,
                                    std::string & why);
 
+// An MLX folder (config.json, safetensors and tokenizer.json, as mlx-lm uses them).
+std::unique_ptr<MlxLm> open_mlx_folder(const std::string & dir, const nlohmann::json & options, int n_ctx,
+                                       std::string & why);
+
+// Writes (once, into the user's cache) a vocabulary-only GGUF built from the folder's tokenizer.json
+// and tokenizer_config.json, so llama.cpp can tokenize and apply the chat template. "" and why on failure.
+std::string mlx_folder_vocab(const std::string & dir, std::string & why);
+
 // Test hook: the largest relative difference between ggml's and MLX's values over every tensor of
-// the file that is repacked exactly (Q4_0, Q4_1, Q8_0, Q4_K). -1 without MLX.
+// the file that is repacked (Q4_0, Q4_1, Q8_0 exactly; Q4_K up to 16-bit rounding of its scales). -1 without MLX.
 double mlx_repack_error(const std::string & gguf_path, int * n_tensors);
 
 } // namespace omni

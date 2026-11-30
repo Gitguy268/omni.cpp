@@ -2,6 +2,7 @@
 // Nothing here loads weights or executes anything from the file.
 // SPDX-License-Identifier: MIT
 #include <algorithm>
+#include <fstream>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -12,6 +13,7 @@
 
 #include "internal.h"
 #include "sniff.h"
+#include "../gen/mlx_lm.h"
 
 namespace omni {
 
@@ -518,6 +520,16 @@ static json inspect_directory(const std::string & path) {
         if (ends_with(l, ".onnx")) onnx.push_back(n);
     }
     if (has("config.json") && st) {
+        // Llama and Qwen folders (MLX quantized or plain) run on MLX when this build has it.
+        std::ifstream in(path + "/config.json");
+        const json    cfg  = json::parse(in, nullptr, false);
+        const std::string type = cfg.is_object() ? cfg.value("model_type", std::string()) : "";
+        if (!mlx_version().empty() && has("tokenizer.json") && (type == "llama" || type == "qwen2" || type == "qwen3")) {
+            json j          = verdict(cfg.contains("quantization") ? "mlx folder" : "hugging face folder", "llama", "model");
+            j["mlx_folder"] = true;
+            j["architecture"] = type;
+            return j;
+        }
         return refused("hugging face folder", "Weights in Hugging Face layout.",
                        "Convert first: omni convert " + path + " -o model.gguf");
     }

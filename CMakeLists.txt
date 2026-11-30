@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(omni VERSION 0.1.0 LANGUAGES C CXX)
+project(omni VERSION 0.1.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -99,21 +99,13 @@ if(APPLE)
     target_link_libraries(omni PUBLIC "-framework Accelerate")
 endif()
 
-# ONNX Runtime is optional: only its header is needed at build time, the library is loaded
-# when a model needs it (brew install onnxruntime).
+# ONNX Runtime is optional at run time: omni loads an installed library when a model needs it
+# (brew install onnxruntime). Only its C API headers are needed to build, and they are included.
 option(OMNI_ORT "hand ONNX models with unsupported operators to an installed ONNX Runtime" ON)
 if(OMNI_ORT AND NOT EMSCRIPTEN)
-    find_path(OMNI_ORT_INCLUDE onnxruntime_c_api.h
-              PATHS /opt/homebrew/opt/onnxruntime/include /usr/local/opt/onnxruntime/include /usr/include /usr/local/include
-              PATH_SUFFIXES onnxruntime onnxruntime/core/session)
-    if(OMNI_ORT_INCLUDE)
-        target_compile_definitions(omni PRIVATE OMNI_HAS_ORT)
-        target_include_directories(omni PRIVATE ${OMNI_ORT_INCLUDE})
-        target_link_libraries(omni PUBLIC ${CMAKE_DL_LIBS})
-        message(STATUS "omni: ONNX Runtime hand-over enabled (${OMNI_ORT_INCLUDE})")
-    else()
-        message(STATUS "omni: ONNX Runtime header not found, hand-over disabled")
-    endif()
+    target_compile_definitions(omni PRIVATE OMNI_HAS_ORT)
+    target_include_directories(omni PRIVATE src/graph/vendor/onnxruntime)
+    target_link_libraries(omni PUBLIC ${CMAKE_DL_LIBS})
 endif()
 if(OMNI_DIFFUSION)
     target_sources(omni PRIVATE src/gen/diffusion_engine.cpp)

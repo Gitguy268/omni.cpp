@@ -108,7 +108,7 @@ struct omni_result {
 extern "C" {
 
 const char * omni_version(void) {
-    return "0.1.0";
+    return "0.1.1";
 }
 
 const char * omni_last_error(void) {

@@ -52,10 +52,13 @@ const OrtApi * load_api(std::string & why) {
         if (!lib) continue;
         using GetBase = const OrtApiBase * (*)();
         auto base = reinterpret_cast<GetBase>(dlsym(lib, "OrtGetApiBase"));
-        if (base && (api = base()->GetApi(ORT_API_VERSION))) {
+        // The API table only grows, and everything omni calls exists since version 16 (ONNX
+        // Runtime 1.16), so asking for 16 keeps older installs working.
+        constexpr uint32_t needed = ORT_API_VERSION < 16 ? ORT_API_VERSION : 16;
+        if (base && (api = base()->GetApi(needed))) {
             return api;
         }
-        error = c + " is too old for this build (needs API version " + std::to_string(ORT_API_VERSION) + ")";
+        error = c + " is too old (omni needs ONNX Runtime 1.16 or newer)";
         why = error;
         return nullptr;
     }

@@ -33,8 +33,8 @@ The browser build ships the full licence texts in licenses/ next to the page.
 
 Optional, not bundled
   ONNX Runtime                  MIT    Copyright (c) Microsoft Corporation
-    omni reads its C API header at build time and loads the library at run time only when it
-    is installed and a model needs an operator omni does not have.
+    Its C API headers are in src/graph/vendor/onnxruntime. omni loads the library at run time
+    only when it is installed and a model needs an operator omni does not have.
 
 Test-only tools (not in the binary)
   onnx, onnxruntime, scikit-learn, skl2onnx, numpy (Python, installed by the tester)

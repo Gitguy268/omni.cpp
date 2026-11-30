@@ -4,6 +4,10 @@
 #include <cstdint>
 #include <fstream>
 
+#ifdef OMNI_HAS_UTF8PROC
+#include "utf8proc.h"
+#endif
+
 namespace omni {
 namespace graph {
 
@@ -42,12 +46,33 @@ void append_code(std::string & out, uint32_t cp) {
 }
 
 bool is_space(uint32_t c) {
-    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0xa0 || c == 0x3000 || (c >= 0x2000 && c <= 0x200a);
+    if (c == ' ' || c == '\t' || c == '\n' || c == '\r') return true;
+#ifdef OMNI_HAS_UTF8PROC
+    return utf8proc_category(utf8proc_int32_t(c)) == UTF8PROC_CATEGORY_ZS;
+#else
+    return c == 0xa0 || c == 0x3000 || (c >= 0x2000 && c <= 0x200a);
+#endif
 }
 
+// BERT treats ASCII symbols and every Unicode punctuation character as punctuation.
 bool is_punct(uint32_t c) {
-    return (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126) ||
-           (c >= 0x2010 && c <= 0x2027) || (c >= 0x3001 && c <= 0x3003) || c == 0xbf || c == 0xa1;
+    if ((c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126)) return true;
+#ifdef OMNI_HAS_UTF8PROC
+    const int cat = utf8proc_category(utf8proc_int32_t(c));
+    return cat >= UTF8PROC_CATEGORY_PC && cat <= UTF8PROC_CATEGORY_PO;
+#else
+    return (c >= 0x2010 && c <= 0x2027) || (c >= 0x3001 && c <= 0x3003) || c == 0xbf || c == 0xa1;
+#endif
+}
+
+bool is_control(uint32_t c) {
+    if (c == '\t' || c == '\n' || c == '\r') return false;
+#ifdef OMNI_HAS_UTF8PROC
+    const int cat = utf8proc_category(utf8proc_int32_t(c));
+    return cat == UTF8PROC_CATEGORY_CC || cat == UTF8PROC_CATEGORY_CF;
+#else
+    return c < 32 || (c >= 0x7f && c < 0xa0);
+#endif
 }
 
 bool is_cjk(uint32_t c) {
@@ -55,6 +80,7 @@ bool is_cjk(uint32_t c) {
            (c >= 0xf900 && c <= 0xfaff) || (c >= 0x2f800 && c <= 0x2fa1f);
 }
 
+#ifndef OMNI_HAS_UTF8PROC
 // Lower case and accent removal for Latin letters, as BERT's uncased models do it (lower case,
 // NFD, drop combining marks). '*' marks letters that do not decompose: they are only lower-cased.
 uint32_t fold(uint32_t c) {
@@ -75,6 +101,7 @@ uint32_t fold(uint32_t c) {
         default: return c;
     }
 }
+#endif
 
 } // namespace
 
@@ -106,12 +133,28 @@ std::vector<std::string> WordPiece::basic_split(const std::string & text) const 
         if (!cur.empty()) words.push_back(cur);
         cur.clear();
     };
+    // Lower case, then canonical decomposition with combining marks removed (BERT's uncased models).
+    std::vector<uint32_t> codes;
     for (size_t i = 0; i < text.size();) {
         uint32_t c = next_code(text, i);
-        if (c == 0 || c == 0xfffd || (c < 32 && !is_space(c)) || (c >= 0x300 && c <= 0x36f && lower_)) {
-            continue; // control characters and combining accents are dropped
+        if (c == 0 || c == 0xfffd || is_control(c)) continue;
+        if (!lower_) {
+            codes.push_back(c);
+            continue;
         }
-        if (lower_) c = fold(c);
+#ifdef OMNI_HAS_UTF8PROC
+        utf8proc_int32_t parts[8];
+        int boundclass = 0;
+        const utf8proc_ssize_t n = utf8proc_decompose_char(utf8proc_tolower(utf8proc_int32_t(c)), parts, 8, UTF8PROC_DECOMPOSE, &boundclass);
+        for (utf8proc_ssize_t k = 0; k < n && k < 8; k++) {
+            if (utf8proc_category(parts[k]) != UTF8PROC_CATEGORY_MN) codes.push_back(uint32_t(parts[k]));
+        }
+#else
+        if (c >= 0x300 && c <= 0x36f) continue;
+        codes.push_back(fold(c));
+#endif
+    }
+    for (uint32_t c : codes) {
         if (is_space(c)) {
             flush();
         } else if (is_punct(c) || is_cjk(c)) {

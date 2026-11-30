@@ -19,7 +19,8 @@ window.omniWasmBackend = async function (ui) {
   }
   let builds = { cpu: "omni-web" };
   try { builds = await (await fetch("builds.json")).json(); } catch {}
-  const useGpu = builds.gpu && memory64() && (await gpuAdapter());
+  // The WebGPU build also needs JSPI (WebAssembly.promising) to wait on the GPU.
+  const useGpu = builds.gpu && memory64() && typeof WebAssembly.promising === "function" && (await gpuAdapter());
   const build = useGpu ? builds.gpu : builds.cpu;
   const cancel = self.crossOriginIsolated ? new SharedArrayBuffer(4) : null;
   const flag = cancel ? new Int32Array(cancel) : null;

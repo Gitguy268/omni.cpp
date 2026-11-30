@@ -772,6 +772,7 @@ private:
         const Tensor * labels = nullptr;
         const Tensor * scores = nullptr;
         for (const auto & t : out) {
+            if (t.is_sequence()) continue; // ZipMap maps, when onnxruntime runs the model
             if (t.dtype == STRING || t.dtype == INT64) {
                 if (!labels) labels = &t;
             } else if (!scores) {

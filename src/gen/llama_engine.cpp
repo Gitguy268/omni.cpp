@@ -423,6 +423,7 @@ private:
             }
         }
 
+        log_message(3, "omni: prompt:\n" + prompt);
         const auto prompt_start = clock_type::now();
         const int n_ctx = int(llama_n_ctx(lctx_));
         int n_prompt = 0;

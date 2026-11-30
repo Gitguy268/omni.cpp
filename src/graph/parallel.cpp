@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <mutex>
@@ -113,6 +114,10 @@ private:
 };
 
 int default_threads() {
+    if (const char * env = getenv("OMNI_THREADS")) {
+        const int n = atoi(env);
+        if (n > 0) return std::min(n, 64);
+    }
     const int hw = int(std::thread::hardware_concurrency());
 #ifdef __EMSCRIPTEN__
     return std::max(1, std::min(4, hw));

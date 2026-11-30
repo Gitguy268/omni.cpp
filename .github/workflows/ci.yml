@@ -44,6 +44,15 @@ jobs:
           ./build/onnx-runner "$RUNNER_TEMP/ops"
           DATA=$(python -c "import onnx, os; print(os.path.join(os.path.dirname(onnx.__file__), 'backend', 'test', 'data'))")
           ./build/onnx-runner "$DATA/pytorch-operator" "$DATA/pytorch-converted" "$DATA/simple"
+      - name: Format detection
+        run: python tests/formats.py ./build/omni "$RUNNER_TEMP/formats"
+
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Links in Markdown files
+        run: python3 tests/check_links.py
 
   web:
     runs-on: ubuntu-latest

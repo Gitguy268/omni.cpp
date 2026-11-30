@@ -1,0 +1,8 @@
+# omni.cpp
+
+> One local runner for generative models (GGUF) and static graphs (ONNX). This page runs the
+> WebAssembly build: models are picked from your own disk and never uploaded.
+
+- [Source code and documentation](https://github.com/Gitguy268/omni.cpp)
+- [README: install, use, formats, tested, limits](https://github.com/Gitguy268/omni.cpp#readme)
+- [Licences of the bundled code](licenses/NOTICE.txt)

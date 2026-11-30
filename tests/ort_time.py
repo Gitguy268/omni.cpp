@@ -24,6 +24,8 @@ for root in sys.argv[2:]:
         for label, level in [("ort", ort.GraphOptimizationLevel.ORT_ENABLE_ALL), ("ort-unoptimized", ort.GraphOptimizationLevel.ORT_DISABLE_ALL)]:
             o = ort.SessionOptions()
             o.graph_optimization_level = level
+            if os.environ.get("OMNI_THREADS"):
+                o.intra_op_num_threads = int(os.environ["OMNI_THREADS"])
             s = ort.InferenceSession(case, o, providers=["CPUExecutionProvider"])
             s.run(None, feeds)
             t = time.perf_counter()

@@ -12,19 +12,24 @@ Engines
   whisper.cpp                   MIT    Copyright (c) 2023-2026 The ggml authors
                                        https://github.com/ggml-org/whisper.cpp
 
-Libraries inside those engines that end up in the binary
-  nlohmann/json                 MIT                 Copyright (c) 2013-2026 Niels Lohmann
-  cpp-httplib                   MIT                 Copyright (c) 2025 Yuji Hirose
-  stb_image, stb_image_write,   MIT or public domain, Sean Barrett
+Libraries inside those engines that end up in the binary (copyright lines from their licence files)
+  nlohmann/json                 MIT           Copyright (c) 2013-2025 Niels Lohmann
+  cpp-httplib                   MIT           Copyright (c) 2017 yhirose
+  stb_image, stb_image_write,   MIT or public domain, Copyright (c) 2017 Sean Barrett
   stb_image_resize
   miniaudio                     MIT-0 or public domain, David Reid
   subprocess.h (sheredom)       Unlicense
-  xxHash                        BSD-2-Clause        Copyright (c) Yann Collet
-  sha1, sha256 (vendor/hash)    public domain
-  Oniguruma                     BSD-2-Clause        Copyright (c) 2002-2021 K.Kosako
-  utf8proc                      MIT and Unicode data licence, Copyright (c) the utf8proc contributors
-  zip (kuba--/zip) and miniz    Unlicense and MIT
-  darts-clone                   BSD-2-Clause        Copyright (c) 2008-2014 Susumu Yata
+  xxHash                        BSD-2-Clause  Copyright (C) 2012-2023 Yann Collet
+  rotate-bits                   MIT           Copyright (c) 2021 William Casarin
+  sha1, sha256                  public domain (sha256: Igor Pavlov)
+  Oniguruma                     BSD-2-Clause  Copyright (c) 2002-2021 K.Kosako
+  utf8proc                      MIT and the Unicode data licence,
+                                              Copyright (c) 2014-2021 Steven G. Johnson, Jiahao Chen,
+                                              Tony Kelman, Jonas Fonseca and other contributors
+  zip (kuba--/zip), miniz       Unlicense
+  darts-clone                   BSD-2-Clause  Copyright (c) 2008-2011 Susumu Yata
+
+The browser build ships the full licence texts in licenses/ next to the page.
 
 Optional, not bundled
   ONNX Runtime                  MIT    Copyright (c) Microsoft Corporation

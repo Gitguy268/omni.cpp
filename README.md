@@ -85,21 +85,22 @@ same folder. Run `omni --help` for every option.
 | Video | `video` | stable-diffusion.cpp | Wan2.1 1.3B (experimental, see limits) |
 | Image classification | `classify` | omni graph | MobileNetV2 |
 | Object detection | `detect` | omni graph | YOLOS-tiny |
-| Text classification | `classify` | omni graph | BERT-style exports with `vocab.txt` |
+| Text classification | `classify` | omni graph | DistilBERT SST-2 (int8) |
 | Tabular data | `tabular` | omni graph | scikit-learn forests, boosting, linear models, SVMs |
 | RL policies | `policy` | omni graph | a CartPole policy (balances 500 of 500 steps) |
 | Any ONNX graph | `tensor` | omni graph | 174 single-operator tests |
 
 ## Formats
 
-`omni info` identifies these by their contents.
+`omni info` identifies these by their contents. `tests/formats.py` checks every row with a real or
+crafted sample (TensorFlow, CoreML and TFLite are crafted headers, not real exports).
 
 | Format | What omni does |
 |---|---|
 | `.gguf` | Runs: language, vision, audio, speech and music models through llama.cpp; image and video models through stable-diffusion.cpp |
 | `.onnx` | Runs on omni's own engine, or ONNX Runtime when an operator is missing and it is installed |
 | Whisper ggml `.bin` | Runs through whisper.cpp |
-| Diffusion `.safetensors`, `.ckpt`, diffusers folders | Runs through stable-diffusion.cpp. `.ckpt` tensors are read without executing the pickle |
+| Diffusion `.safetensors`, `.ckpt`, diffusers folders | Handed to stable-diffusion.cpp, which reads `.ckpt` tensors without executing the pickle. Only GGUF diffusion models were run so far |
 | Hugging Face folders (`config.json` + safetensors) | `omni convert <folder> -o model.gguf`, through llama.cpp's converter |
 | Old llama ggml `.bin` | Says to convert with llama.cpp's `convert_llama_ggml_to_gguf.py` |
 | `.tflite`, `.pte`, `.mnn`, ncnn | Identified, not run: each needs its own importer |
@@ -157,16 +158,21 @@ Everything below ran on a MacBook Air M4 with 16 GB, on 29 and 30 November 2026.
 | Corrupted model files | 3,600 mutations of ONNX, GGUF, safetensors and Whisper files, AddressSanitizer | all rejected or parsed, no memory errors |
 | Every task on the command line | the models in [What runs](#what-runs) | right answers: OCR and speech recognition word for word, TTS read back exactly by ASR, Hibiki translates French speech |
 | Server | curl and Playwright against every endpoint | works; wrong Host, other origins, paths outside the folder refused |
+| Multi-turn chat | `omni chat` with piped input | the second turn sees the first |
+| Speech to speech chain | `talk --asr --llm --tts`, "What is the capital of Italy?" | spoken answer "The capital of Italy is Rome." |
+| Tokenizer | omni's WordPiece against Hugging Face `tokenizers`, 10 lines with accents, CJK, Korean, Greek, emoji | 10 of 10 identical for MiniLM and DistilBERT |
+| Format detection | `tests/formats.py`, one sample per format | 34 of 34 |
+| Linux | Ubuntu 24.04 with GCC 13, in Docker | builds; ONNX operator, conformance and format tests pass |
 | Browser | Playwright with Chromium, Firefox and WebKit | see the table above |
 
-ONNX speed, one inference after a warm-up, on 4 CPU threads:
+ONNX speed, one inference after a warm-up, both engines on 8 CPU threads:
 
 | Model | omni | onnxruntime |
 |---|---|---|
-| YOLOS-tiny, 384 x 512 | 59 ms | 40 ms |
+| YOLOS-tiny, 384 x 512 | 60 ms | 42 ms |
 | MobileNetV2 | 5.5 ms | 2.7 ms |
-| all-MiniLM-L6-v2 | 2.9 ms | 1.0 ms |
-| all-MiniLM-L6-v2 int8 | 6.6 ms | 0.7 ms |
+| all-MiniLM-L6-v2 | 2.8 ms | 1.2 ms |
+| all-MiniLM-L6-v2 int8 | 6.5 ms | 0.7 ms |
 | scikit-learn models, CartPole | 0.01 to 0.1 ms | 0.01 to 0.1 ms |
 
 <details>
@@ -178,6 +184,7 @@ ONNX speed, one inference after a warm-up, on 4 CPU threads:
 | CUDA, Vulkan, ROCm | no such GPU here; the engines support them, omni does not select backends itself |
 | Large models (over 4B parameters) | 16 GB of memory; everything tested is 3B or smaller |
 | Running corrupted ONNX graphs | the mutation test covers reading them, not executing them |
+| Diffusion `.safetensors`, `.ckpt`, diffusers folders | detection only; no such model was generated with |
 | MiniMax Music 3, LFM3-Omni, Qwen3-TTS voice cloning | not downloaded |
 | Streaming-only transcription models (Voxtral realtime) | not supported yet |
 
@@ -209,6 +216,11 @@ All three engines are built against llama.cpp's ggml. stable-diffusion.cpp needs
 `GGML_MAX_NAME=160`, which changes the layout of `ggml_tensor`, so it is set for every target.
 
 </details>
+
+## Contributing
+
+Issues and pull requests are welcome; [CONTRIBUTING.md](CONTRIBUTING.md) explains the setup and the
+tests. Please report security problems privately, see [SECURITY.md](SECURITY.md).
 
 ## License
 

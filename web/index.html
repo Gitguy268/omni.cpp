@@ -30,6 +30,7 @@ body { margin: 0; background: var(--bg); color: var(--text);
 header { display: flex; align-items: baseline; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
 header h1 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
 header .where { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+header a { color: var(--muted); }
 main { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: calc(100vh - 54px); }
 aside { border-right: 1px solid var(--line); padding: 16px; overflow-y: auto; max-height: calc(100vh - 54px); }
 aside h2, section h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 8px; }
@@ -79,6 +80,9 @@ details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 <header>
   <h1>omni</h1>
   <span class="where" id="where">connecting…</span>
+  <span class="where" id="links" hidden style="margin-left:auto">
+    <a href="https://github.com/Gitguy268/omni.cpp">source</a> · <a href="licenses/NOTICE.txt">licences</a>
+  </span>
 </header>
 <main>
   <aside>
@@ -354,6 +358,7 @@ drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); addFil
       backend = await window.omniWasmBackend({ showModel, setStatus, el });
       $("where").textContent = "in this browser tab · nothing is uploaded";
       $("open-local").hidden = false;
+      $("links").hidden = false;
       $("models").replaceChildren();
     } else {
       $("where").textContent = "no omni server found: run `omni serve --models <folder>`";

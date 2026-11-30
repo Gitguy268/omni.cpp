@@ -70,3 +70,14 @@ def test_errors_are_raised():
     with pytest.raises(omni.OmniError) as e:
         omni.Model("/nonexistent/model.gguf")
     assert e.value.status == "io"
+
+
+def test_model_used_from_other_threads():
+    # MLX streams are per thread; omni pins each MLX model to one worker so any thread can use it.
+    with omni.Model(need("bench/gguf/Qwen3-0.6B-Q4_K_M.gguf")) as m:
+        out = []
+        for _ in range(2):
+            t = threading.Thread(target=lambda: out.append(m.chat("Say yes.", temperature=0, max_tokens=4)))
+            t.start()
+            t.join()
+        assert len(out) == 2 and all(out)

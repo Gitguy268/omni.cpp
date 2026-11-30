@@ -25,6 +25,10 @@
 #include <limits>
 #include <optional>
 #include <random>
+#include <condition_variable>
+#include <deque>
+#include <future>
+#include <mutex>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -808,6 +812,79 @@ private:
     std::function<std::vector<A>(const std::vector<A> &)> swiglu_;
 };
 
+// MLX keeps its GPU streams per thread, and a server answers requests on whichever thread is free.
+// So every call on a model runs on the one thread that loaded it; a token costs a hand-off of a few
+// microseconds.
+class Pinned : public MlxLm {
+public:
+    explicit Pinned(std::function<MlxLm *()> make) {
+        thread_ = std::thread([this] { loop(); });
+        try {
+            inner_.reset(call<MlxLm *>([&] { return make(); }));
+        } catch (...) {
+            stop();
+            throw;
+        }
+    }
+    ~Pinned() override {
+        if (inner_) call<int>([&] { inner_.reset(); return 0; });
+        stop();
+    }
+    int  n_ctx() const override { return n_ctx_cache(); }
+    int  pos() const override { return const_cast<Pinned *>(this)->call<int>([&] { return inner_->pos(); }); }
+    void truncate(int n) override { call<int>([&] { inner_->truncate(n); return 0; }); }
+    void feed(const int32_t * tokens, int n, const MlxSampling & s, const std::function<bool()> & cancelled) override {
+        call<int>([&] { inner_->feed(tokens, n, s, cancelled); return 0; });
+    }
+    int32_t        next(bool more) override { return call<int32_t>([&] { return inner_->next(more); }); }
+    nlohmann::json info() const override { return const_cast<Pinned *>(this)->call<nlohmann::json>([&] { return inner_->info(); }); }
+
+private:
+    int n_ctx_cache() const {
+        if (ctx_ < 0) ctx_ = const_cast<Pinned *>(this)->call<int>([&] { return inner_->n_ctx(); });
+        return ctx_;
+    }
+    template <typename R> R call(std::function<R()> fn) {
+        std::packaged_task<R()> task(std::move(fn));
+        auto                    done = task.get_future();
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            jobs_.push_back([&task] { task(); });
+        }
+        cv_.notify_one();
+        return done.get(); // rethrows what the job threw
+    }
+    void loop() {
+        for (;;) {
+            std::function<void()> job;
+            {
+                std::unique_lock<std::mutex> lock(mu_);
+                cv_.wait(lock, [&] { return quit_ || !jobs_.empty(); });
+                if (jobs_.empty()) return;
+                job = std::move(jobs_.front());
+                jobs_.pop_front();
+            }
+            job();
+        }
+    }
+    void stop() {
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            quit_ = true;
+        }
+        cv_.notify_one();
+        if (thread_.joinable()) thread_.join();
+    }
+
+    std::unique_ptr<MlxLm>            inner_;
+    std::thread                       thread_;
+    std::mutex                        mu_;
+    std::condition_variable           cv_;
+    std::deque<std::function<void()>> jobs_;
+    bool                              quit_ = false;
+    mutable int                       ctx_  = -1;
+};
+
 } // namespace
 
 double mlx_repack_error(const std::string & path, int * n_tensors) {
@@ -886,7 +963,7 @@ std::unique_ptr<MlxLm> open_mlx_lm(const std::string & path, const nlohmann::jso
             if (const size_t * v = std::get_if<size_t>(&it->second)) mx::set_wired_limit(*v);
         }
     }
-    return std::unique_ptr<MlxLm>(new Lm(f, arch, options, n_ctx));
+    return std::unique_ptr<MlxLm>(new Pinned([&] { return static_cast<MlxLm *>(new Lm(f, arch, options, n_ctx)); }));
 }
 
 static nlohmann::json read_json(const std::string & path) {
@@ -912,7 +989,7 @@ std::unique_ptr<MlxLm> open_mlx_folder(const std::string & dir, const nlohmann::
         return nullptr;
     }
     try {
-        return std::unique_ptr<MlxLm>(new Lm(dir, cfg, options, n_ctx));
+        return std::unique_ptr<MlxLm>(new Pinned([&] { return static_cast<MlxLm *>(new Lm(dir, cfg, options, n_ctx)); }));
     } catch (const Error & e) {
         why = e.what();
         return nullptr;

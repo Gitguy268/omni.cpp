@@ -22,7 +22,7 @@ models; public GitHub repo Gitguy268/omni.cpp, but ASK again before the first pu
 - [x] 4. Image SD-Turbo OK. Video Wan2.1: ggml Metal graph optimizer turns the DiT into NaN (white
       frames) - diffusion runs set GGML_METAL_GRAPH_OPTIMIZE_DISABLE around generation. 1-frame
       check OK after fix; full 17-frame rerun result: see below.
-- [x] 5. ONNX engine (src/graph): own protobuf reader, executor, ~190 ops incl. ai.onnx.ml, If/Loop,
+- [x] 5. ONNX engine (src/graph): own protobuf reader, executor, 178 ops incl. ai.onnx.ml, If/Loop,
       sequences, LSTM/GRU, quantized, MatMulNBits. Conformance: onnx wheel data 138/140 (2 are the
       training-only Gradient op), own op tests vs onnxruntime 174/174 (tests/onnx_ops.py), models
       12/12 (tests/make_models.py: MobileNet, MiniLM fp32+int8, YOLOS, 7 sklearn, CartPole).
@@ -40,8 +40,24 @@ models; public GitHub repo Gitguy268/omni.cpp, but ASK again before the first pu
       Video (Wan2.1 17 frames 416x240, 20 steps): runs, a moving meadow, no dog, oversaturated;
       VAE decode 545 s. Marked experimental.
 
+- [x] 7. Browser build (scripts/build-web.sh -> web/dist): CPU wasm32 + WebGPU wasm64/JSPI,
+      worker.js runs the module, files mounted with WORKERFS behind an 8 MB read cache (without
+      it Kokoro crashed Chromium's IO thread), sw.js adds COOP/COEP on static hosts. Verified in
+      Playwright: Chromium CPU + WebGPU, Firefox CPU, WebKit WebGPU (chat, vision, ASR, TTS,
+      MobileNet, MiniLM, Whisper). Image generation in the browser does NOT work: WebGPU build
+      crashes (sd.cpp uses WebGPU from worker threads), CPU build "cannot read model family".
+- [x] 8. Speed: omni 99.7 vs llama.cpp 101.5 tok/s (decode + sampling). ONNX vs ORT: YOLOS 59/40
+      ms, MobileNet 5.5/2.7, MiniLM 2.9/1.0, int8 6.6/0.7. Mutation test: 3,600 files, ASan, clean.
+      omni convert tested (SmolLM2-135M). README, LICENSE, NOTICE, CONTRIBUTING, CODE_OF_CONDUCT,
+      SECURITY, .github (CI Linux+macOS, Pages, templates, dependabot). CI never ran (not pushed).
+
 ## Next
-7. Browser build   8. Benchmarks, docs, repo files   9. Ask, then publish
+9. Ask the user, then create Gitguy268/omni.cpp, push, enable Pages, check CI.
+
+## Still open
+- Browser image/video generation (see 7).
+- ONNX speed (fast paths exist for softmax, transpose, trailing reductions, Pow, int8 matmul).
+- Not run: Linux/Windows, CUDA/Vulkan, models over 4B, executing corrupted graphs.   8. Benchmarks, docs, repo files   9. Ask, then publish
 
 ## Test setup
 Python for tests lives in the session scratchpad: `uv venv --python 3.12 venv` then

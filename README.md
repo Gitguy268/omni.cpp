@@ -20,7 +20,7 @@ local server or a browser tab.
 omni is one program with two paths. The generative path runs GGUF files through
 [llama.cpp](https://github.com/ggml-org/llama.cpp), [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp)
 and [whisper.cpp](https://github.com/ggml-org/whisper.cpp), linked into one binary on one shared
-ggml. The static path is omni's own ONNX engine: a protobuf reader, an executor and about 200
+ggml. The static path is omni's own ONNX engine: a protobuf reader, an executor and about 180
 operators, including the classic machine-learning ones that scikit-learn exports use. When a model
 needs an operator omni does not have yet, omni hands it to ONNX Runtime if that is installed.
 
@@ -131,15 +131,68 @@ The same core compiles to WebAssembly. [The browser version](https://gitguy268.g
 runs models from files you pick on your computer: nothing is uploaded. `sh scripts/build-web.sh`
 builds it into `web/dist`.
 
-TBD
+There are two builds. The page picks the WebGPU one when the browser has WebGPU and 64-bit
+WebAssembly memory, and the CPU one otherwise. Threads need cross-origin isolation: `omni serve`
+sends the headers, and on GitHub Pages a small service worker adds them after one reload.
+
+| Browser | Build | Checked |
+|---|---|---|
+| Chromium | WebGPU | chat 28 tokens/s, a picture question in 1.9 s |
+| Chromium | CPU | chat 19 tokens/s, picture question 15.8 s, speech to text, text to speech, MobileNet, MiniLM, Whisper |
+| Firefox | CPU | chat 16.5 tokens/s, speech to text, MobileNet |
+| WebKit | WebGPU | chat 28.5 tokens/s, speech to text in 1.5 s, MobileNet |
+
+Image and video generation do not work in the browser yet (see [Limits](#limits)).
 
 ## Tested
 
-TBD
+Everything below ran on a MacBook Air M4 with 16 GB, on 29 and 30 November 2026.
+
+| What | How | Result |
+|---|---|---|
+| Chat speed against stock llama.cpp | Qwen3.5 0.8B Q8_0, 128 tokens, same file | omni 99.7 tokens/s, llama.cpp 101.5 (decode plus sampling) |
+| ONNX operators | 175 one-operator models run by onnxruntime and by omni | 175 of 175 match |
+| ONNX conformance data in the onnx package | `simple`, `pytorch-operator`, `pytorch-converted` | 138 of 140; the 2 others use the training-only `Gradient` |
+| Real ONNX models against onnxruntime | MobileNetV2, MiniLM fp32 and int8, YOLOS-tiny, 7 scikit-learn models, a CartPole policy | 12 of 12 match |
+| Corrupted model files | 3,600 mutations of ONNX, GGUF, safetensors and Whisper files, AddressSanitizer | all rejected or parsed, no memory errors |
+| Every task on the command line | the models in [What runs](#what-runs) | right answers: OCR and speech recognition word for word, TTS read back exactly by ASR, Hibiki translates French speech |
+| Server | curl and Playwright against every endpoint | works; wrong Host, other origins, paths outside the folder refused |
+| Browser | Playwright with Chromium, Firefox and WebKit | see the table above |
+
+ONNX speed, one inference after a warm-up, on 4 CPU threads:
+
+| Model | omni | onnxruntime |
+|---|---|---|
+| YOLOS-tiny, 384 x 512 | 59 ms | 40 ms |
+| MobileNetV2 | 5.5 ms | 2.7 ms |
+| all-MiniLM-L6-v2 | 2.9 ms | 1.0 ms |
+| all-MiniLM-L6-v2 int8 | 6.6 ms | 0.7 ms |
+| scikit-learn models, CartPole | 0.01 to 0.1 ms | 0.01 to 0.1 ms |
+
+<details>
+<summary>Not tested</summary>
+
+| What | Why |
+|---|---|
+| Linux and Windows | only CI builds Linux; nothing ran on Windows |
+| CUDA, Vulkan, ROCm | no such GPU here; the engines support them, omni does not select backends itself |
+| Large models (over 4B parameters) | 16 GB of memory; everything tested is 3B or smaller |
+| Running corrupted ONNX graphs | the mutation test covers reading them, not executing them |
+| MiniMax Music 3, LFM3-Omni, Qwen3-TTS voice cloning | not downloaded |
+| Streaming-only transcription models (Voxtral realtime) | not supported yet |
+
+</details>
 
 ## Limits
 
-TBD
+- Not every model format can run. omni says why for each one (see [Formats](#formats)), and some never will without the frameworks they were made for.
+- The ONNX engine is 1.5 to 3 times slower than onnxruntime on vision and language models, and 9 times on int8 transformers. When speed matters, `--use-ort` hands the model to an installed onnxruntime.
+- ONNX operators omni lacks include the training ones and some `com.microsoft` fusions such as `Attention`. `omni info <model> --load` lists what a model needs.
+- Video is experimental. Wan2.1 1.3B at 416 x 240 made a moving meadow but not the dog in the prompt, oversaturated, and its VAE decode took 9 minutes. ggml's Metal graph optimizer turns Wan's output into NaN, so omni switches it off for diffusion.
+- Image and video generation do not work in the browser yet: the WebGPU build crashes because stable-diffusion.cpp uses the GPU from worker threads, and the CPU build cannot read the model.
+- The browser's CPU build is limited to 4 GB of memory, which leaves about 2 to 3 GB for a model.
+- No training, including reinforcement learning: `policy` runs a trained policy.
+- Speed for GGUF models is llama.cpp's; omni adds about 2% overhead.
 
 <details>
 <summary>How omni is put together</summary>

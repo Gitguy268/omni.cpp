@@ -7,3 +7,8 @@ __pycache__/
 node_modules/
 /web/dist/
 a.out*
+bench/results/*/*.log
+bench/results/*/Modelfile
+bench/results/*.log
+bench/results/*/speech-60s.wav
+__pycache__/

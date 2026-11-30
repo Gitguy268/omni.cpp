@@ -5,6 +5,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <cstdlib>
+#include <optional>
 
 #include "chat.h"
 #include "common.h"
@@ -17,6 +19,7 @@
 #include "../core/media.h"
 #include "../core/sniff.h"
 #include "llama_engine.h"
+#include "mlx_lm.h"
 
 namespace omni {
 namespace {
@@ -51,12 +54,44 @@ using BitmapPtr = std::unique_ptr<mtmd_bitmap, BitmapDeleter>;
 
 class LlamaEngine : public Engine {
 public:
-    LlamaEngine(const std::string & path, const json & options, const json & probe) {
+    LlamaEngine(const std::string & path, const json & options, const json & probe)
+        : path_(path), options_(options), probe_(probe) {
         llama_backend_init();
+        // Llama and Qwen chat models run on MLX when this build has it and the model fits its path;
+        // llama.cpp still reads the vocabulary and the chat template. backend: auto | mlx | llama.
+        const std::string backend = options.value("backend", std::string("auto"));
+        std::string mm = options.value("mmproj", std::string());
+        if (mm.empty()) mm = probe.value("mmproj", std::string());
+        if ((backend == "auto" || backend == "mlx") && (mm.empty() || mm == "none") && !std::getenv("OMNI_NO_MLX")) {
+            std::string why;
+            try {
+                mlx_ = open_mlx_lm(path, options, options.value("ctx", 0), why);
+            } catch (const std::exception & e) {
+                why = e.what();
+                mlx_.reset();
+            }
+            if (!mlx_ && backend == "mlx") {
+                fail(OMNI_ERR_UNSUPPORTED, "MLX cannot run this model: " + why);
+            }
+            if (!mlx_) {
+                log_message(2, "omni: llama.cpp backend (" + why + ")");
+            }
+        } else if (backend != "auto" && backend != "llama" && backend != "mlx") {
+            fail(OMNI_ERR_ARGUMENT, "backend must be auto, mlx or llama");
+        }
+        load(mlx_ != nullptr);
+    }
+
+    // With vocab_only, llama.cpp keeps only the vocabulary and chat template (MLX runs the model).
+    void load(bool vocab_only) {
+        const std::string & path    = path_;
+        const json &        options = options_;
+        const json &        probe   = probe_;
         const int gpu_layers = options.value("gpu_layers", -1);
 
         llama_model_params mp = llama_model_default_params();
         mp.n_gpu_layers       = gpu_layers;
+        mp.vocab_only         = vocab_only;
 #ifdef __EMSCRIPTEN__
         mp.load_mode = LLAMA_LOAD_MODE_NONE; // files picked in the browser cannot be memory-mapped
 #endif
@@ -101,6 +136,10 @@ public:
             gen_info_ = mtmd_gen_audio_get_info(mctx_);
         }
 
+        if (vocab_only) {
+            tmpls_ = common_chat_templates_init(model_, options.value("chat_template", std::string()));
+            return;
+        }
         llama_context_params cp = llama_context_default_params();
         const int train_ctx     = llama_model_n_ctx_train(model_);
         int n_ctx               = options.value("ctx", 0);
@@ -142,13 +181,16 @@ public:
 
     json info() const override {
         json j = {{"engine", "llama"}, {"architecture", arch_}, {"description", desc_}, {"tasks", tasks()},
-                  {"context", llama_n_ctx(lctx_)},
+                  {"context", ctx_size()}, {"backend", mlx_ ? "mlx" : "llama.cpp"},
                   {"capabilities",
                    {{"chat", caps_.chat}, {"vision", caps_.vision}, {"audio_input", caps_.audio},
                     {"audio_output", caps_.audio_gen}, {"voice_cloning", caps_.audio_gen_spk_ref},
                     {"duplex", caps_.audio_duplex}, {"streaming_transcription", caps_.audio_stream}}}};
         if (!mmproj_.empty()) {
             j["mmproj"] = mmproj_;
+        }
+        if (mlx_) {
+            j["mlx"] = mlx_->info();
         }
         if (caps_.audio_gen) {
             j["sample_rate"] = gen_info_.sample_rate;
@@ -373,7 +415,27 @@ private:
         }
     }
 
+    int ctx_size() const { return mlx_ ? mlx_->n_ctx() : int(llama_n_ctx(lctx_)); }
+
+    // Moves a model from MLX to llama.cpp, for what only llama.cpp does (grammars, penalties).
+    void leave_mlx() {
+        log_message(2, "omni: this request needs llama.cpp; reloading the model there");
+        mlx_.reset();
+        tmpls_.reset();
+        llama_model_free(model_);
+        model_ = nullptr;
+        cached_.clear();
+        n_past_ = 0;
+        load(false);
+    }
+
     void reset() {
+        if (mlx_) {
+            mlx_->truncate(0);
+            cached_.clear();
+            n_past_ = 0;
+            return;
+        }
         llama_memory_clear(llama_get_memory(lctx_), true);
         cached_.clear();
         n_past_ = 0;
@@ -423,9 +485,23 @@ private:
             }
         }
 
+        if (mlx_ && (!grammar_.empty() || req.options.contains("repeat_penalty") || !media.empty())) {
+            leave_mlx();
+        }
+        MlxSampling ms;
+        {
+            const common_params_sampling d;
+            const bool exact_task = task == "transcribe" || task == "ocr";
+            ms.temp  = req.opt("temperature", exact_task ? 0.0f : 0.7f);
+            ms.top_k = req.opt("top_k", d.top_k);
+            ms.top_p = req.opt("top_p", d.top_p);
+            ms.min_p = req.opt("min_p", d.min_p);
+            ms.seed  = req.opt<uint32_t>("seed", d.seed);
+        }
+
         log_message(3, "omni: prompt:\n" + prompt);
         const auto prompt_start = clock_type::now();
-        const int n_ctx = int(llama_n_ctx(lctx_));
+        const int n_ctx = ctx_size();
         int n_prompt = 0;
         if (!media.empty()) {
             reset();
@@ -467,14 +543,34 @@ private:
             while (same < cached_.size() && same + 1 < tokens.size() && cached_[same] == tokens[same]) {
                 same++;
             }
-            if (same == 0 || !llama_memory_seq_rm(llama_get_memory(lctx_), 0, llama_pos(same), -1)) {
+            if (mlx_) {
+                mlx_->truncate(int(same));
+            } else if (same == 0 || !llama_memory_seq_rm(llama_get_memory(lctx_), 0, llama_pos(same), -1)) {
                 reset();
                 same = 0;
             }
             n_past_ = int(same);
             cached_ = tokens;
             sink.progress(0, n_prompt, "reading");
-            decode_tokens(tokens.data() + same, int(tokens.size() - same), sink);
+            bool fed = false;
+            if (mlx_) {
+                try {
+                    mlx_->feed(tokens.data() + same, int(tokens.size() - same), ms, [&] { return sink.cancelled(); });
+                    n_past_ = mlx_->pos();
+                    fed     = true;
+                } catch (const Error & e) {
+                    reset();
+                    if (std::string(e.what()) != kNonFinite) {
+                        throw;
+                    }
+                    leave_mlx();
+                    same    = 0;
+                    cached_ = tokens;
+                }
+            }
+            if (!fed) {
+                decode_tokens(tokens.data() + same, int(tokens.size() - same), sink);
+            }
         }
         const double prompt_ms = ms_since(prompt_start);
 
@@ -489,8 +585,9 @@ private:
         if (!grammar_.empty()) {
             sp.grammar = common_grammar(COMMON_GRAMMAR_TYPE_USER, grammar_);
         }
-        std::unique_ptr<common_sampler, void (*)(common_sampler *)> smpl(common_sampler_init(model_, sp), common_sampler_free);
-        if (!smpl) {
+        std::unique_ptr<common_sampler, void (*)(common_sampler *)> smpl(mlx_ ? nullptr : common_sampler_init(model_, sp),
+                                                                         common_sampler_free);
+        if (!mlx_ && !smpl) {
             fail(OMNI_ERR_ARGUMENT, "invalid sampling settings or grammar");
         }
 
@@ -502,14 +599,24 @@ private:
         int n_gen = 0;
         const char * finish = "length";
         bool header_done = task != "transcribe" && !asr_model();
-        common_batch one(lctx_);
+        std::optional<common_batch> one;
+        if (!mlx_) {
+            one.emplace(lctx_);
+        }
         while (n_gen < max_tokens) {
             if (sink.cancelled()) {
                 finish = "cancelled";
                 break;
             }
-            const llama_token tok = common_sampler_sample(smpl.get(), lctx_, -1);
-            common_sampler_accept(smpl.get(), tok, true);
+            // On MLX the token is fed as soon as it is known (more), so the GPU never idles.
+            const bool  more = n_gen + 1 < max_tokens && n_past_ + 1 < n_ctx;
+            llama_token tok;
+            if (mlx_) {
+                tok = mlx_->next(more);
+            } else {
+                tok = common_sampler_sample(smpl.get(), lctx_, -1);
+                common_sampler_accept(smpl.get(), tok, true);
+            }
             if (llama_vocab_is_eog(vocab_, tok) && !ignore_eos) {
                 finish = "stop";
                 break;
@@ -561,9 +668,16 @@ private:
                 finish = "context full";
                 break;
             }
-            one.clear();
-            one.add(tok, n_past_, 0, true);
-            if (llama_process(lctx_, LLAMA_PROCESS_TYPE_DECODE, one.get()) != 0) {
+            if (mlx_) {
+                if (more) {
+                    n_past_++;
+                    cached_.push_back(tok);
+                }
+                continue;
+            }
+            one->clear();
+            one->add(tok, n_past_, 0, true);
+            if (llama_process(lctx_, LLAMA_PROCESS_TYPE_DECODE, one->get()) != 0) {
                 reset();
                 fail(OMNI_ERR_RUN, "llama_decode failed while generating");
             }
@@ -815,6 +929,9 @@ private:
     bool                      embedding_ = false;
     std::vector<llama_token>  cached_; // tokens currently in the context, text-only runs
     llama_pos                 n_past_ = 0;
+    std::unique_ptr<MlxLm>    mlx_;
+    std::string               path_;
+    json                      options_, probe_;
 };
 
 } // namespace

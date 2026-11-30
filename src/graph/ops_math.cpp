@@ -1064,9 +1064,12 @@ void register_math_ops(Registry & r) {
         const bool left = c.attr_s("direction", "LEFT") == "LEFT";
         bitwise(c, [left](auto a, auto b) {
             using T = decltype(a);
-            const uint64_t s = uint64_t(b);
-            if (s >= sizeof(T) * 8) return T(0);
-            return left ? T(uint64_t(a) << s) : T(uint64_t(a) >> s);
+            const bool out_of_range = (std::is_signed<T>::value && b < 0) || uint64_t(b) >= sizeof(T) * 8;
+            if constexpr (std::is_signed<T>::value) {
+                if (!left) return out_of_range ? T(a < 0 ? -1 : 0) : T(a >> b); // arithmetic: the sign fills
+            }
+            if (out_of_range) return T(0);
+            return left ? T(uint64_t(a) << uint64_t(b)) : T(uint64_t(a) >> uint64_t(b));
         });
     };
 

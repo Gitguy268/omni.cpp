@@ -60,7 +60,8 @@ static std::string differs(const Tensor & got, const Tensor & want) {
         if (std::isnan(a[i]) && std::isnan(b[i])) continue;
         if (a[i] == b[i]) continue;
         const double diff = std::fabs(a[i] - b[i]);
-        const double allowed = 1e-5 + 2e-3 * std::fabs(b[i]);
+        const bool half_precision = want.dtype == FLOAT16 || want.dtype == BFLOAT16;
+        const double allowed = half_precision ? 1e-2 + 1e-2 * std::fabs(b[i]) : 1e-5 + 2e-3 * std::fabs(b[i]);
         if (!(diff <= allowed)) {
             bad++;
             worst = std::max(worst, diff);
@@ -105,7 +106,12 @@ int main(int argc, char ** argv) {
                 // Inputs and outputs are numbered in graph order, skipping initializers.
                 std::vector<std::string> names;
                 for (const auto & in : model.graph.inputs) {
-                    if (!model.graph.init.count(in.name)) names.push_back(in.name);
+                    if (model.graph.init.count(in.name)) continue;
+                    if (!in.is_tensor) fail(OMNI_ERR_UNSUPPORTED, "the runner feeds tensors only, not sequences, maps or optionals");
+                    names.push_back(in.name);
+                }
+                for (const auto & o : model.graph.outputs) {
+                    if (!o.is_tensor) fail(OMNI_ERR_UNSUPPORTED, "the runner compares tensors only, not sequences, maps or optionals");
                 }
                 for (const auto & set : entries(dir)) {
                     if (set.compare(0, 14, "test_data_set_") != 0) continue;

@@ -601,7 +601,9 @@ Taps resize_taps(Ctx & c, int64_t in, int64_t out, double scale) {
     for (int64_t o = 0; o < out; o++) {
         double x;
         if (coords == "align_corners") {
-            x = out == 1 ? 0 : double(o) * double(in - 1) / double(out - 1);
+            // ONNX uses the unrounded resized length, in * scale, not the integer output size.
+            const double resized = double(in) * scale;
+            x = resized <= 1 ? 0 : double(o) * double(in - 1) / (resized - 1);
         } else if (coords == "asymmetric") {
             x = o / scale;
         } else if (coords == "tf_half_pixel_for_nn") {

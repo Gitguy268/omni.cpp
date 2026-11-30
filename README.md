@@ -153,6 +153,7 @@ Everything below ran on a MacBook Air M4 with 16 GB, on 29 and 30 November 2026.
 |---|---|---|
 | Chat speed against stock llama.cpp | Qwen3.5 0.8B Q8_0, 128 tokens, same file | omni 99.7 tokens/s, llama.cpp 101.5 (decode plus sampling) |
 | ONNX operators | 175 one-operator models run by onnxruntime and by omni | 175 of 175 match |
+| The onnx project's own node tests (onnx 1.23.2) | 1,884 cases from its test definitions, `tests/onnx_node_tests.py` | 1,261 pass, none fail; 623 need what omni lacks: 425 a missing operator, 164 float8, int4 or float4 types, the rest sequence inputs or training modes |
 | ONNX conformance data in the onnx package | `simple`, `pytorch-operator`, `pytorch-converted` | 138 of 140; the 2 others use the training-only `Gradient` |
 | Real ONNX models against onnxruntime | MobileNetV2, MiniLM fp32 and int8, YOLOS-tiny, 7 scikit-learn models, a CartPole policy | 12 of 12 match |
 | Corrupted model files | 3,600 mutations of ONNX, GGUF, safetensors and Whisper files, AddressSanitizer | all rejected or parsed, no memory errors |

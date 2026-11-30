@@ -84,7 +84,9 @@ void op_reshape(Ctx & c) {
 
 void op_flatten(Ctx & c) {
     const Tensor & x = c.input(0);
-    const int64_t axis = norm_axis(c.attr_i("axis", 1), x.rank(), "Flatten", 1);
+    int64_t axis = c.attr_i("axis", 1);
+    if (axis < 0) axis += int64_t(x.rank());
+    if (axis < 0 || axis > int64_t(x.rank())) fail(OMNI_ERR_RUN, "Flatten: axis out of range");
     c.output(0, x.reshaped({product(x.shape, 0, size_t(axis)), product(x.shape, size_t(axis), x.rank())}));
 }
 
@@ -710,7 +712,7 @@ void op_depth_space(Ctx & c, bool to_space) {
             for (int64_t h = 0; h < bh; h++) {
                 for (int64_t w = 0; w < bw; w++) {
                     const int64_t oh = h % b, ow = w % b;
-                    const int64_t deep_c = (to_space && crd) ? ch * b * b + oh * b + ow : (oh * b + ow) * bc + ch;
+                    const int64_t deep_c = crd ? ch * b * b + oh * b + ow : (oh * b + ow) * bc + ch;
                     const int64_t deep = ((n * dc + deep_c) * dh + h / b) * dw + w / b;
                     const int64_t wide = ((n * bc + ch) * bh + h) * bw + w;
                     if (to_space) copy_elements(y, wide, x, deep, 1);

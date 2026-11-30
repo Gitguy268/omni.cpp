@@ -53,21 +53,6 @@ jobs:
       - name: Rust bindings
         run: cd bindings/rust && cargo test -q
 
-  windows:
-    # Not supported yet; this job shows how far a Windows build gets.
-    runs-on: windows-latest
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-      - name: Engines
-        shell: bash
-        run: sh scripts/deps.sh
-      - name: Build
-        shell: bash
-        run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DOMNI_TESTS=OFF -DOMNI_DIFFUSION=OFF
-          cmake --build build --config Release --target omni-cli -j 4
-
   docs:
     runs-on: ubuntu-latest
     steps:

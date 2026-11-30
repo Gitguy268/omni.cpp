@@ -31,6 +31,7 @@
 
 #include <mlx/backend/metal/metal.h>
 #include <mlx/mlx.h>
+#include <mlx/version.h>
 
 #include "ggml.h"
 #include "gguf.h"
@@ -742,8 +743,14 @@ private:
             v_cache_[l] = mx::slice_update(v_cache_[l], v, {0, 0, p0, 0}, {1, n_kv_, p0 + T, hd_});
             A kk = mx::slice(k_cache_[l], {0, 0, 0, 0}, {1, n_kv_, p0 + T, hd_});
             A vv = mx::slice(v_cache_[l], {0, 0, 0, 0}, {1, n_kv_, p0 + T, hd_});
-            A o  = mx::fast::scaled_dot_product_attention(q, kk, vv, 1.0f / std::sqrt(float(hd_)), -1,
-                                                          T > 1 ? "causal" : "");
+            // MLX 0.32.5 added a window_size argument before the mask mode.
+#if MLX_VERSION_NUMERIC >= 32005
+            A o = mx::fast::scaled_dot_product_attention(q, kk, vv, 1.0f / std::sqrt(float(hd_)), -1,
+                                                         T > 1 ? "causal" : "");
+#else
+            A o = mx::fast::scaled_dot_product_attention(q, kk, vv, 1.0f / std::sqrt(float(hd_)),
+                                                         T > 1 ? "causal" : "");
+#endif
             o    = mx::reshape(mx::transpose(o, {0, 2, 1, 3}), {1, T, n_head_ * hd_});
             x    = mx::add(x, apply(L.o, o));
             h    = mx::fast::rms_norm(x, L.ffn_norm, eps_);

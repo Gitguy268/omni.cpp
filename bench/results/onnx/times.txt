@@ -1,0 +1,24 @@
+TIME cartpole 0.002 ms
+TIME diabetes_boosting 0.049 ms
+TIME diabetes_ridge 0.001 ms
+TIME diabetes_svr 0.046 ms
+TIME iris_boosting_binary 0.008 ms
+TIME iris_forest 0.033 ms
+TIME iris_logistic 0.003 ms
+TIME iris_svc 0.015 ms
+TIME minilm 1.648 ms
+TIME minilm_int8 1.818 ms
+TIME mobilenet 5.039 ms
+TIME yolos 35.997 ms
+TIME ort cartpole 0.004 ms
+TIME ort diabetes_boosting 0.006 ms
+TIME ort diabetes_ridge 0.004 ms
+TIME ort diabetes_svr 0.101 ms
+TIME ort iris_boosting_binary 0.005 ms
+TIME ort iris_forest 0.006 ms
+TIME ort iris_logistic 0.011 ms
+TIME ort iris_svc 0.010 ms
+TIME ort minilm 1.054 ms
+TIME ort minilm_int8 0.670 ms
+TIME ort mobilenet 2.751 ms
+TIME ort yolos 41.702 ms

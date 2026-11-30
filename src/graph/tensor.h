@@ -162,6 +162,17 @@ struct Tensor {
         return t;
     }
 
+    // Like make, but numeric storage is left uninitialised: for kernels that write every element.
+    static Tensor make_uninit(int dtype, std::vector<int64_t> shape) {
+        if (dtype == STRING) return make(dtype, std::move(shape));
+        Tensor t;
+        t.dtype = dtype;
+        t.shape = std::move(shape);
+        const size_t words = (size_t(element_count(t.shape)) * dtype_size(dtype) + 7) / 8;
+        t.buf = std::shared_ptr<uint64_t>(new uint64_t[words ? words : 1], std::default_delete<uint64_t[]>());
+        return t;
+    }
+
     int64_t size() const { return element_count(shape); }
     size_t  bytes() const { return size_t(size()) * dtype_size(dtype); }
     size_t  rank() const { return shape.size(); }

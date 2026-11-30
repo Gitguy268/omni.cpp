@@ -292,7 +292,7 @@ void op_transpose(Ctx & c) {
     const auto in_strides = strides_of(x.shape);
     std::vector<int64_t> stride;
     for (int64_t p : perm) stride.push_back(in_strides[p]);
-    Tensor y = Tensor::make(x.dtype, shape);
+    Tensor y = Tensor::make_uninit(x.dtype, shape);
     if (y.size() == 0 || rank == 0) {
         copy_elements(y, 0, x, 0, y.size());
         c.output(0, std::move(y));
@@ -325,6 +325,41 @@ void op_transpose(Ctx & c) {
                     idx[d] = 0;
                 }
             }
+        });
+        c.output(0, std::move(y));
+        return;
+    }
+    if (e == 4 || e == 2 || e == 8 || e == 1) {
+        // Output rows in parallel, each a strided gather from the input (keys in attention).
+        const int64_t run = shape[rank - 1], rows = n / run, s_last = stride[rank - 1];
+        std::vector<int64_t> outer(shape.begin(), shape.end() - 1), step(stride.begin(), stride.end() - 1);
+        parallel_for(rows, std::max<int64_t>(1, 4096 / std::max<int64_t>(1, run)), [&](int64_t b, int64_t end) {
+            std::vector<int64_t> idx(outer.size(), 0);
+            int64_t rest = b, from = 0;
+            for (int d = int(outer.size()) - 1; d >= 0; d--) {
+                idx[d] = rest % outer[d];
+                rest /= outer[d];
+                from += idx[d] * step[d];
+            }
+            auto gather = [&](auto * dst, const auto * src) {
+                for (int64_t r = b; r < end; r++) {
+                    auto * o = dst + r * run;
+                    const auto * i0 = src + from;
+                    for (int64_t j = 0; j < run; j++) o[j] = i0[j * s_last];
+                    for (int d = int(outer.size()) - 1; d >= 0; d--) {
+                        idx[d]++;
+                        from += step[d];
+                        if (idx[d] < outer[d]) break;
+                        from -= step[d] * outer[d];
+                        idx[d] = 0;
+                    }
+                    i0 = src + from;
+                }
+            };
+            if (e == 4) gather(y.ptr<uint32_t>(), x.ptr<uint32_t>());
+            else if (e == 2) gather(y.ptr<uint16_t>(), x.ptr<uint16_t>());
+            else if (e == 8) gather(y.ptr<uint64_t>(), x.ptr<uint64_t>());
+            else gather(y.ptr<uint8_t>(), x.ptr<uint8_t>());
         });
         c.output(0, std::move(y));
         return;

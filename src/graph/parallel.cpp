@@ -97,8 +97,8 @@ private:
     void work() {
         uint64_t seen = 0;
         for (;;) {
-            // Spin about 50 microseconds for the next job, then sleep.
-            for (int spins = 0; generation_.load() == seen && !quit_.load() && spins < 200; spins++) {
+            // Spin briefly for the next job, then sleep.
+            for (int spins = 0; generation_.load() == seen && !quit_.load() && spins < 2000; spins++) {
                 cpu_relax();
             }
             if (generation_.load() == seen && !quit_.load()) {

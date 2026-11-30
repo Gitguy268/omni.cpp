@@ -29,7 +29,15 @@ cannot run and why.
 
 ## Install
 
-From source, on macOS or Linux, with CMake 3.20+, Ninja and a C++17 compiler:
+With Homebrew, on macOS or Linux:
+
+```sh
+brew trust gitguy268/tap
+brew install gitguy268/tap/omni
+```
+
+Builds for macOS (arm64) and Linux (x86_64) are also in the [latest release](https://github.com/Gitguy268/omni.cpp/releases/tag/latest).
+From source, with CMake 3.20+, Ninja and a C++17 compiler:
 
 ```sh
 git clone https://github.com/Gitguy268/omni.cpp.git
@@ -129,7 +137,8 @@ models only from the given folder. `--allow-remote` is needed to listen on anoth
 ## Browser
 
 The same core compiles to WebAssembly. [The browser version](https://gitguy268.github.io/omni.cpp/)
-runs models from files you pick on your computer: nothing is uploaded. `sh scripts/build-web.sh`
+(also on [Vercel](https://omni-cpp.vercel.app)) runs models from files you pick on your computer:
+nothing is uploaded. `sh scripts/build-web.sh`
 builds it into `web/dist`.
 
 There are two builds. The page picks the WebGPU one when the browser has WebGPU and 64-bit

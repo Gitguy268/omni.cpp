@@ -97,7 +97,7 @@ static bool is_string_option(const std::string & k) {
 }
 
 static bool is_flag(const std::string & k) {
-    for (const char * s : {"think", "translate", "load", "help", "vae_tiling", "allow_remote", "stream", "no_ort",
+    for (const char * s : {"think", "translate", "load", "help", "vae_tiling", "allow_remote", "stream", "no_ort", "ignore_eos",
                            "use_ort", "bench"}) {
         if (k == s) return true;
     }

@@ -2,6 +2,9 @@
 #include "exec.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 
 namespace omni {
 namespace graph {
@@ -225,11 +228,16 @@ std::vector<Tensor> Executor::run_graph(const Graph & graph, const Scope * paren
             c.in.push_back(t);
         }
         c.out.resize(node.out.size());
+        static const bool profile = getenv("OMNI_PROFILE") != nullptr;
+        const auto t0 = profile ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
         try {
             kernel->second(c);
         } catch (const Error & e) {
             if (depth > 0 || node.name.empty()) throw;
             throw Error(e.status, std::string(e.what()) + " (node \"" + node.name + "\")");
+        }
+        if (profile) {
+            profile_[node.op] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         }
         for (size_t i = 0; i < node.out.size(); i++) {
             if (node.out[i].empty()) continue;
@@ -267,7 +275,23 @@ std::vector<Tensor> Executor::run(const std::map<std::string, Tensor> & feeds) {
         auto it = feeds.find(in.name);
         bound.push_back(it != feeds.end() ? it->second : model_.graph.init.at(in.name));
     }
-    return run_graph(model_.graph, nullptr, std::move(bound), 0);
+    auto out = run_graph(model_.graph, nullptr, std::move(bound), 0);
+    if (!profile_.empty()) {
+        // OMNI_PROFILE=1: time per operator type, slowest first.
+        std::vector<std::pair<double, std::string>> rows;
+        double total = 0;
+        for (const auto & p : profile_) {
+            rows.push_back({p.second, p.first});
+            total += p.second;
+        }
+        std::sort(rows.rbegin(), rows.rend());
+        fprintf(stderr, "omni profile: %.2f ms\n", total);
+        for (size_t i = 0; i < rows.size() && i < 12; i++) {
+            fprintf(stderr, "  %-24s %8.2f ms  %4.1f%%\n", rows[i].second.c_str(), rows[i].first, 100 * rows[i].first / total);
+        }
+        profile_.clear();
+    }
+    return out;
 }
 
 } // namespace graph

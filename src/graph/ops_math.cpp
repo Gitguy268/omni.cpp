@@ -201,6 +201,16 @@ void op_pow(Ctx & c) {
     const Tensor & b = c.input(1);
     Tensor y = Tensor::make(a.dtype, broadcast_shape(a.shape, b.shape, "Pow"));
     const std::vector<double> e = to_vector<double>(b);
+    if (a.dtype == FLOAT && e.size() == 1 && (e[0] == 2.0 || e[0] == 0.5) && y.shape == a.shape) {
+        const float * in = a.ptr<float>();
+        float * out = y.ptr<float>();
+        const bool square = e[0] == 2.0;
+        parallel_for(a.size(), grain, [&](int64_t b0, int64_t e0) {
+            for (int64_t i = b0; i < e0; i++) out[i] = square ? in[i] * in[i] : std::sqrt(in[i]);
+        });
+        c.output(0, std::move(y));
+        return;
+    }
     with_type(a.dtype, [&](auto tag) {
         using T = decltype(tag);
         using C = compute_t<T>;
@@ -322,6 +332,25 @@ void op_reduce(Ctx & c, Reduce kind) {
     }
     Tensor y = Tensor::make(x.dtype, out_shape);
     const int64_t n_out = element_count(kept_shape);
+    // Fast path: float sum or mean over the last axes, as in layer normalization.
+    size_t first_reduced = rank;
+    while (first_reduced > 0 && reduced[first_reduced - 1]) first_reduced--;
+    bool suffix = first_reduced < rank;
+    for (size_t i = 0; i < first_reduced; i++) suffix = suffix && !reduced[i];
+    if (suffix && x.dtype == FLOAT && (kind == Reduce::sum || kind == Reduce::mean) && x.size() > 0) {
+        const int64_t row = product(x.shape, first_reduced, rank);
+        const float * in = x.ptr<float>();
+        float * out = y.ptr<float>();
+        parallel_for(n_out, std::max<int64_t>(1, (1 << 14) / std::max<int64_t>(1, row)), [&](int64_t b, int64_t e) {
+            for (int64_t r = b; r < e; r++) {
+                double sum = 0;
+                for (int64_t k = 0; k < row; k++) sum += in[r * row + k];
+                out[r] = float(kind == Reduce::mean ? sum / double(row) : sum);
+            }
+        });
+        c.output(0, std::move(y));
+        return;
+    }
     const auto out_strides = broadcast_strides(kept_shape, x.shape);
     const int64_t n = x.size();
     int64_t count = 1;
@@ -503,6 +532,34 @@ void op_softmax(Ctx & c, Soft kind) {
     }
     Tensor y = Tensor::make(x.dtype, x.shape);
     if (len == 0) {
+        c.output(0, std::move(y));
+        return;
+    }
+    // Fast path: float rows along the last axis (attention scores).
+    if (x.dtype == FLOAT && inner == 1 && kind != Soft::hardmax) {
+        const float * in = x.ptr<float>();
+        float * out = y.ptr<float>();
+        parallel_for(outer, std::max<int64_t>(1, grain / len), [&](int64_t b, int64_t e) {
+            for (int64_t r = b; r < e; r++) {
+                const float * row = in + r * len;
+                float * dst = out + r * len;
+                float hi = -INFINITY;
+                for (int64_t k = 0; k < len; k++) hi = std::max(hi, row[k]);
+                if (std::isinf(hi) && hi < 0) hi = 0;
+                double sum = 0;
+                for (int64_t k = 0; k < len; k++) {
+                    dst[k] = std::exp(row[k] - hi);
+                    sum += dst[k];
+                }
+                if (kind == Soft::softmax) {
+                    const float inv = float(1.0 / sum);
+                    for (int64_t k = 0; k < len; k++) dst[k] *= inv;
+                } else {
+                    const float log_sum = float(std::log(sum));
+                    for (int64_t k = 0; k < len; k++) dst[k] = row[k] - hi - log_sum;
+                }
+            }
+        });
         c.output(0, std::move(y));
         return;
     }

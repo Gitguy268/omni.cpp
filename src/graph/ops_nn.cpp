@@ -896,6 +896,34 @@ Tensor matmul_integer(const Tensor & a, const Tensor & b, const Tensor * za, con
     const auto va = to_vector<int16_t>(a), vb = to_vector<int16_t>(b);
     const auto sa = broadcast_strides(ba, batch), sb = broadcast_strides(bb, batch);
     const int64_t batches = element_count(batch);
+
+    // Every product and partial sum fits in float32's 24-bit mantissa when
+    // k * max|a - za| * max|b - zb| < 2^24; then the fast float multiply is exact. Converting B
+    // costs k * n, so this only pays off with enough rows.
+    int32_t max_a = 0, max_b = 0;
+    const bool enough_rows = m >= 64;
+    if (enough_rows) {
+        for (int16_t v : va) max_a = std::max(max_a, std::abs(int32_t(v) - zero_a));
+        for (size_t i = 0; i < vb.size(); i++) max_b = std::max(max_b, std::abs(int32_t(vb[i]) - zero_b[i % size_t(n)]));
+    }
+    if (enough_rows && double(k) * max_a * max_b < double(1 << 24)) {
+        std::vector<float> fa(va.size()), fb(vb.size());
+        for (size_t i = 0; i < va.size(); i++) fa[i] = float(va[i] - zero_a);
+        for (size_t i = 0; i < vb.size(); i++) fb[i] = float(vb[i] - zero_b[i % size_t(n)]);
+        std::vector<float> fy(size_t(m * n));
+        for (int64_t i = 0; i < batches; i++) {
+            int64_t rest = i, ia = 0, ib = 0;
+            for (int d = int(batch.size()) - 1; d >= 0; d--) {
+                ia += (rest % batch[d]) * sa[d];
+                ib += (rest % batch[d]) * sb[d];
+                rest /= batch[d];
+            }
+            gemm_f32(false, false, m, n, k, 1.0f, fa.data() + ia * m * k, k, fb.data() + ib * k * n, n, 0.0f, fy.data(), n);
+            int32_t * out = y.ptr<int32_t>() + i * m * n;
+            for (int64_t j = 0; j < m * n; j++) out[j] = int32_t(std::lrint(fy[size_t(j)]));
+        }
+        return y;
+    }
     for (int64_t i = 0; i < batches; i++) {
         int64_t rest = i, ia = 0, ib = 0;
         for (int d = int(batch.size()) - 1; d >= 0; d--) {

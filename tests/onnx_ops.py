@@ -181,6 +181,9 @@ case("quantize_axis", "QuantizeLinear", [f32(2, 3, 4) * 20, np.array([0.5, 0.25,
 case("dequantize", "DequantizeLinear", [x8, np.array(0.1, np.float32), np.array(100, np.uint8)])
 case("dynamic_quantize", "DynamicQuantizeLinear", [f32(3, 4)], outputs=3)
 case("matmul_integer", "MatMulInteger", [x8, w8, np.array(128, np.uint8), np.array(3, np.int8)])
+# 96 rows take the exact float path of omni's MatMulInteger
+case("matmul_integer_large", "MatMulInteger", [rng.integers(0, 255, (96, 128)).astype(np.uint8),
+                                               rng.integers(-60, 60, (128, 40)).astype(np.int8), np.array(120, np.uint8)])
 case("qlinear_matmul", "QLinearMatMul", [x8, np.array(0.05, np.float32), np.array(120, np.uint8), w8, np.array(0.02, np.float32),
                                          np.array(0, np.int8), np.array(0.3, np.float32), np.array(128, np.uint8)])
 case("conv_integer", "ConvInteger", [rng.integers(0, 255, (1, 2, 5, 5)).astype(np.uint8),

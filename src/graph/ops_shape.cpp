@@ -6,6 +6,7 @@
 #include <numeric>
 
 #include "exec.h"
+#include "parallel.h"
 
 namespace omni {
 namespace graph {
@@ -297,6 +298,35 @@ void op_transpose(Ctx & c) {
     }
     const size_t e = x.dtype == STRING ? 0 : dtype_size(x.dtype);
     const int64_t n = y.size();
+    // Fast path: the last axis stays last, so whole rows move with memcpy (attention heads).
+    if (e && rank >= 2 && perm[rank - 1] == int64_t(rank - 1) && shape[rank - 1] > 1) {
+        const int64_t run = shape[rank - 1], rows = n / run;
+        const uint8_t * src = x.raw();
+        uint8_t * dst = y.raw();
+        std::vector<int64_t> outer(shape.begin(), shape.end() - 1);
+        std::vector<int64_t> step(stride.begin(), stride.end() - 1);
+        parallel_for(rows, 64, [&](int64_t b, int64_t end) {
+            std::vector<int64_t> idx(outer.size(), 0);
+            int64_t rest = b, from = 0;
+            for (int d = int(outer.size()) - 1; d >= 0; d--) {
+                idx[d] = rest % outer[d];
+                rest /= outer[d];
+                from += idx[d] * step[d];
+            }
+            for (int64_t r = b; r < end; r++) {
+                memcpy(dst + size_t(r * run) * e, src + size_t(from) * e, size_t(run) * e);
+                for (int d = int(outer.size()) - 1; d >= 0; d--) {
+                    idx[d]++;
+                    from += step[d];
+                    if (idx[d] < outer[d]) break;
+                    from -= step[d] * outer[d];
+                    idx[d] = 0;
+                }
+            }
+        });
+        c.output(0, std::move(y));
+        return;
+    }
     std::vector<int64_t> index(rank, 0);
     int64_t from = 0;
     for (int64_t i = 0; i < n; i++) {

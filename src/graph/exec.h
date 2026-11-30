@@ -112,6 +112,7 @@ private:
     const Model &                                                          model_;
     std::unordered_map<const Graph *, std::vector<std::vector<std::string>>> releases_;
     std::function<void()>                                                  check_;
+    std::map<std::string, double>                                          profile_; // ms per operator type
 };
 
 // Normalizes a possibly negative axis.

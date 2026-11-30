@@ -494,6 +494,7 @@ private:
         }
 
         const int max_tokens = req.opt("max_tokens", 1024);
+        const bool ignore_eos = req.opt("ignore_eos", false); // for benchmarks
         const auto gen_start = clock_type::now();
         std::string out, pending;
         size_t emitted = 0;
@@ -508,7 +509,7 @@ private:
             }
             const llama_token tok = common_sampler_sample(smpl.get(), lctx_, -1);
             common_sampler_accept(smpl.get(), tok, true);
-            if (llama_vocab_is_eog(vocab_, tok)) {
+            if (llama_vocab_is_eog(vocab_, tok) && !ignore_eos) {
                 finish = "stop";
                 break;
             }
@@ -585,7 +586,8 @@ private:
         res.meta["completion_tokens"] = n_gen;
         res.meta["prompt_ms"]         = prompt_ms;
         res.meta["generate_ms"]       = gen_ms;
-        res.meta["tokens_per_second"] = n_gen > 1 && gen_ms > 0 ? (n_gen - 1) * 1000.0 / gen_ms : 0.0;
+        // Each generated token was sampled and then decoded once, so this is end-to-end speed.
+        res.meta["tokens_per_second"] = n_gen > 0 && gen_ms > 0 ? n_gen * 1000.0 / gen_ms : 0.0;
         res.meta["finish"]            = finish;
     }
 

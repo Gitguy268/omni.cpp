@@ -15,7 +15,7 @@ namespace graph {
 
 struct OrtModel {};
 
-OrtModel * ort_open(const std::string &, int, std::string & why) {
+OrtModel * ort_open(const std::string &, int, const Model *, std::string & why) {
     why = "this build of omni has no ONNX Runtime support";
     return nullptr;
 }
@@ -88,7 +88,7 @@ struct OrtModel {
     }
 };
 
-OrtModel * ort_open(const std::string & path, int threads, std::string & why) {
+OrtModel * ort_open(const std::string & path, int threads, const Model * coreml, std::string & why) {
     const OrtApi * api = load_api(why);
     if (!api) return nullptr;
     std::unique_ptr<OrtModel> m(new OrtModel());
@@ -97,6 +97,18 @@ OrtModel * ort_open(const std::string & path, int threads, std::string & why) {
         check(api, api->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "omni", &m->env));
         check(api, api->CreateSessionOptions(&m->options));
         if (threads > 0) check(api, api->SetIntraOpNumThreads(m->options, threads));
+        if (coreml) {
+            // The older of its two formats: it runs in 16 bits, which the Neural Engine needs. The
+            // other one, MLProgram, keeps 32 bits and ends up on the CPU.
+            const char * keys[] = {"ModelFormat", "MLComputeUnits"}, * values[] = {"NeuralNetwork", "CPUAndNeuralEngine"};
+            check(api, api->SessionOptionsAppendExecutionProvider(m->options, "CoreML", keys, values, 2));
+            // It wants fixed shapes, and omni runs one item at a time.
+            for (const auto & in : coreml->graph.inputs) {
+                if (!in.shape.empty() && in.shape[0] < 0 && !in.dim_names[0].empty()) {
+                    check(api, api->AddFreeDimensionOverrideByName(m->options, in.dim_names[0].c_str(), 1));
+                }
+            }
+        }
         check(api, api->CreateSession(m->env, path.c_str(), m->options, &m->session));
     } catch (const Error & e) {
         why = e.what();

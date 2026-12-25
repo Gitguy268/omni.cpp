@@ -1,6 +1,8 @@
 """Needs libomni (OMNI_LIB or the checkout's build/) and the test models: OMNI_MODELS points at
 ../omni-models (sh tests/models.sh small, sh bench/models.sh)."""
+import json
 import os
+import sys
 import threading
 from pathlib import Path
 
@@ -64,6 +66,26 @@ def test_classify_tensor_output():
         res = c.run("tensor", [("input", x)])
         out = res.outputs[0].array()
         assert out.shape == (1, 1000)
+
+
+def test_neural_engine_gives_the_same_class():
+    # Also passes without one: then the option is ignored.
+    np = pytest.importorskip("numpy")
+    path = need("onnx/mobilenet/mobilenetv2-12.onnx")
+    x = np.random.default_rng(0).standard_normal((1, 3, 224, 224)).astype(np.float32)
+    best = []
+    for ane in (False, True):
+        with omni.Model(path, ane=ane) as c:
+            best.append(int(c.run("tensor", [("input", x)]).outputs[0].array().argmax()))
+    assert best[0] == best[1]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Core ML is part of macOS")
+def test_coreml_classify():
+    with omni.Model(need("coreml/MobileNetV2.mlmodel")) as c:
+        assert c.info["tasks"] == ["classify", "tensor"]
+        res = c.run("classify", [need("samples/dog.jpg")])
+        assert "Samoyed" in res.outputs[0].json()["top"][0]["label"]
 
 
 def test_errors_are_raised():

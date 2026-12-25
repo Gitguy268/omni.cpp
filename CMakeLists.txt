@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
 project(omni VERSION 0.1.1 LANGUAGES C CXX)
+if(APPLE)
+    # For Core ML. Both, because CMake gives .m files to Objective-C++ when it only knows that one.
+    enable_language(OBJC)
+    enable_language(OBJCXX)
+endif()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -67,6 +72,11 @@ if(OMNI_WHISPER)
     set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
     set(WHISPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     set(WHISPER_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+    if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
+        # For the option "ane": the encoder on the Neural Engine.
+        set(WHISPER_COREML ON CACHE BOOL "" FORCE)
+        set(WHISPER_COREML_ALLOW_FALLBACK ON CACHE BOOL "" FORCE)
+    endif()
     add_subdirectory(third_party/whisper.cpp EXCLUDE_FROM_ALL)
 endif()
 
@@ -96,7 +106,11 @@ target_include_directories(omni PRIVATE
     third_party/stable-diffusion.cpp/thirdparty)
 target_link_libraries(omni PUBLIC llama mtmd llama-common)
 if(APPLE)
-    target_link_libraries(omni PUBLIC "-framework Accelerate")
+    target_sources(omni PRIVATE src/graph/coreml_engine.mm)
+    set_source_files_properties(src/graph/coreml_engine.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_compile_definitions(omni PUBLIC OMNI_HAS_COREML)
+    target_link_libraries(omni PUBLIC "-framework Accelerate" "-framework CoreML" "-framework CoreVideo"
+                                      "-framework CoreGraphics" "-framework Foundation")
 endif()
 
 # ONNX Runtime is optional at run time: omni loads an installed library when a model needs it

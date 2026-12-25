@@ -127,9 +127,20 @@ std::unique_ptr<Engine> make_diffusion_engine(const std::string & path, const js
 std::unique_ptr<Engine> make_whisper_engine(const std::string & path, const json & options, const json & probe);
 std::unique_ptr<Engine> make_onnx_engine(const std::string & path, const json & options, const json & probe);
 
+std::unique_ptr<Engine> make_coreml_engine(const std::string & path, const json & options, const json & probe);
+
+#ifdef OMNI_HAS_COREML
+bool has_neural_engine();
+#else
+inline bool has_neural_engine() { return false; }
+#endif
+// The load option "ane". Without a Neural Engine it says so and the model runs as usual.
+bool use_neural_engine(const json & options);
+
 // Content-based format detection, see sniff.cpp.
 json inspect(const std::string & path);
 
+extern thread_local bool whisper_coreml_failed; // set while whisper.cpp loads
 void log_message(int level, const std::string & text);
 void install_engine_logging();
 

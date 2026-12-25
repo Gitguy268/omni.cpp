@@ -68,9 +68,11 @@ np.savez(path("arrays.npz"), a=np.zeros(3))
 os.makedirs(path("hf"), exist_ok=True)
 os.makedirs(path("saved_model"), exist_ok=True)
 os.makedirs(path("model.mlpackage/Data"), exist_ok=True)
+os.makedirs(path("model.mlmodelc"), exist_ok=True)
 os.makedirs(path("diffusers"), exist_ok=True)
 for p_, data in [("hf/config.json", b"{}"), ("saved_model/saved_model.pb", b"\x08\x01"),
-                 ("model.mlpackage/Manifest.json", b"{}"), ("diffusers/model_index.json", b"{}")]:
+                 ("model.mlpackage/Manifest.json", b"{}"), ("model.mlmodelc/coremldata.bin", b"\0"),
+                 ("diffusers/model_index.json", b"{}")]:
     write(p_, data)
 safetensors("hf/model.safetensors", ["model.layers.0.self_attn.q_proj.weight"])
 
@@ -105,13 +107,14 @@ cases = [
     (write("model.rknn", b"RKNN" + b"\0" * 64), "rknn", False),
     (write("model.param", b"7767517\n2 2\n"), "ncnn", False),
     (write("graph.pb", b"\x0a" + bytes([len(node)]) + node), "tensorflow", False),
-    (write("model.mlmodel", b"\x08\x04\x12\x00"), "coreml", False),
+    (write("model.mlmodel", b"\x08\x04\x12\x00"), "coreml", sys.platform == "darwin"),
     (write("model.hef", os.urandom(64)), "hef", False),
     (write("model.mnn", os.urandom(64)), "mnn", False),
     (write("model.pdmodel", os.urandom(64)), "paddle", False),
     ("hf", "hugging face folder", False),
     ("saved_model", "tensorflow", False),
-    ("model.mlpackage", "coreml", False),
+    ("model.mlpackage", "coreml", sys.platform == "darwin"),
+    ("model.mlmodelc", "coreml", sys.platform == "darwin"),
     ("diffusers", "diffusers folder", True),
 ]
 

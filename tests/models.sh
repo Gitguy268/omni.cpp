@@ -8,13 +8,17 @@ dest=${1:-"$root/../omni-models"}
 [ $# -gt 0 ] && shift
 groups=${*:-image small speech music video}
 
-get() { # folder repo path
-    out="$dest/$1/$(basename "$3")"
+fetch() { # folder url
+    out="$dest/$1/$(basename "$2")"
     [ -f "$out" ] && return 0
     mkdir -p "$dest/$1"
-    echo "get $2 $3"
-    curl -fL --http1.1 --retry 10 --retry-delay 5 --retry-all-errors -C - -sS -o "$out.part" "https://huggingface.co/$2/resolve/main/$3"
+    echo "get $2"
+    curl -fL --http1.1 --retry 10 --retry-delay 5 --retry-all-errors -C - -sS -o "$out.part" "$2"
     mv "$out.part" "$out"
+}
+
+get() { # folder repo path
+    fetch "$1" "https://huggingface.co/$2/resolve/main/$3"
 }
 
 for g in $groups; do
@@ -34,7 +38,9 @@ for g in $groups; do
         get onnx/minilm-int8 Xenova/all-MiniLM-L6-v2 onnx/model_quantized.onnx
         get onnx/minilm-int8 Xenova/all-MiniLM-L6-v2 vocab.txt
         get onnx/yolos Xenova/yolos-tiny onnx/model.onnx
-        get onnx/yolos Xenova/yolos-tiny config.json ;;
+        get onnx/yolos Xenova/yolos-tiny config.json
+        fetch coreml https://ml-assets.apple.com/coreml/models/Image/ImageClassification/MobileNetV2/MobileNetV2.mlmodel
+        fetch samples https://raw.githubusercontent.com/pytorch/hub/master/images/dog.jpg ;;
     speech)
         get asr ggml-org/Qwen3-ASR-0.6B-GGUF Qwen3-ASR-0.6B-Q8_0.gguf
         get asr ggml-org/Qwen3-ASR-0.6B-GGUF mmproj-Qwen3-ASR-0.6B-Q8_0.gguf

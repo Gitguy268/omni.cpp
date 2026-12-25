@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #include <algorithm>
 #include <chrono>
+#include <fstream>
 #include <thread>
 
 #include "whisper.h"
@@ -29,14 +30,49 @@ bool on_abort(void * data) {
     return static_cast<Callbacks *>(data)->sink->cancelled();
 }
 
+// Where whisper.cpp looks: "ggml-base-q5_1.bin" goes with "ggml-base-encoder.mlmodelc".
+std::string encoder_path(const std::string & model) {
+    std::string p = model.substr(0, model.rfind('.'));
+    const size_t dash = p.rfind('-');
+    if (dash != std::string::npos && p.size() - dash == 5 && p[dash + 1] == 'q' && p[dash + 3] == '_') p.resize(dash);
+    return p + "-encoder.mlmodelc";
+}
+
+void check_encoder(const std::string & model) {
+    const std::string p = encoder_path(model);
+    if (std::ifstream(p + "/coremldata.bin")) return;
+    const std::string name = p.substr(p.rfind('/') + 1);
+    fail(OMNI_ERR_LOAD, "\"ane\" needs " + p + ". For OpenAI's models, download https://huggingface.co/ggerganov/whisper.cpp/resolve/main/" +
+                            name + ".zip and unpack it next to the model");
+}
+
 class WhisperEngine : public Engine {
 public:
     WhisperEngine(const std::string & path, const json & options) {
         whisper_context_params p = whisper_context_default_params();
         p.use_gpu = options.value("gpu_layers", -1) != 0;
-        ctx_      = whisper_init_from_file_with_params(path.c_str(), p);
+        ane_      = use_neural_engine(options);
+        if (ane_) {
+            check_encoder(path);
+            whisper_coreml_failed = false;
+            ctx_ = whisper_init_from_file_with_params(path.c_str(), p);
+        } else {
+            // From a stream, so that whisper.cpp does not know the path and finds no Core ML encoder.
+            std::ifstream in(path, std::ios::binary);
+            whisper_model_loader loader = {
+                &in,
+                [](void * f, void * to, size_t n) { return size_t(static_cast<std::ifstream *>(f)->read(static_cast<char *>(to), std::streamsize(n)).gcount()); },
+                [](void * f) { return static_cast<std::ifstream *>(f)->eof(); },
+                [](void *) {},
+            };
+            ctx_ = whisper_init_with_params(&loader, p);
+        }
         if (!ctx_) {
             fail(OMNI_ERR_LOAD, "whisper.cpp could not load " + path);
+        }
+        if (ane_ && whisper_coreml_failed) {
+            whisper_free(ctx_);
+            fail(OMNI_ERR_LOAD, "Core ML could not load " + encoder_path(path) + "; download it again");
         }
         threads_ = options.value("threads", 0);
         if (threads_ <= 0) {
@@ -47,7 +83,7 @@ public:
 
     json info() const override {
         return {{"engine", "whisper"}, {"architecture", "whisper"}, {"tasks", json::array({"transcribe"})},
-                {"multilingual", whisper_is_multilingual(ctx_) != 0}};
+                {"encoder", ane_ ? "coreml" : "ggml"}, {"multilingual", whisper_is_multilingual(ctx_) != 0}};
     }
 
     void run(const Request & req, Response & res, Sink & sink) override {
@@ -116,6 +152,7 @@ public:
 
 private:
     whisper_context * ctx_ = nullptr;
+    bool              ane_ = false;
     int               threads_ = 4;
 };
 

@@ -118,23 +118,49 @@ tables, and every place where omni is still behind, are in [bench/RESULTS.md](be
 
 `bench/` holds the scripts, so the numbers can be checked on another machine.
 
+### Neural Engine
+
+On an Apple silicon Mac, `--ane` (or `"ane": true` in the options) moves work to the Neural Engine. It is
+off by default, because it does not make every model faster. Measured on an M4, on 25 December 2026:
+
+| Model | Without | With `--ane` |
+|---|---|---|
+| Whisper large-v3-turbo Q5_0, 94 seconds of speech | 10.3 s | 4.6 s |
+| Whisper base.en, the same speech | 1.5 s | 1.5 s |
+| MobileNetV2, ONNX | 4.5 ms | 0.6 ms |
+| MiniLM, ONNX, 128 tokens | 4.8 ms | 21 ms |
+| YOLOS-tiny, ONNX | 48 ms | 135 ms |
+
+- Whisper: the encoder runs on the Neural Engine and the rest on the GPU. The word error rate on that
+  speech was the same. It needs a second file next to the model, and omni prints the download link when it
+  is missing. The first run after a download takes longer (20 seconds for large-v3-turbo), because macOS
+  prepares the file.
+- ONNX: goes through an installed ONNX Runtime and its Core ML provider. Convolutional models such as
+  image classifiers gain, transformers lose. Results differ slightly (up to 0.4% on MobileNetV2), because
+  the Neural Engine calculates in 16 bits.
+- Core ML files (`.mlpackage`, `.mlmodel`, `.mlmodelc`) run without the option too, and then macOS picks the
+  hardware. With `--ane` they stay off the GPU, and `omni info <model> --load --ane` shows how many
+  operations go to the Neural Engine.
+- Chat models do not use it.
+
 ## Formats
 
 `omni info` identifies these by their contents. `tests/formats.py` checks every row with a real or
-crafted sample (TensorFlow, CoreML and TFLite are crafted headers, not real exports).
+crafted sample (TensorFlow, Core ML and TFLite are crafted headers, not real exports).
 
 | Format | What omni does |
 |---|---|
 | `.gguf` | Runs: language, vision, audio, speech and music models through llama.cpp; image and video models through stable-diffusion.cpp |
 | `.onnx` | Runs on omni's own engine, or ONNX Runtime when an operator is missing and it is installed |
 | Whisper ggml `.bin` | Runs through whisper.cpp |
+| Core ML `.mlpackage`, `.mlmodel`, `.mlmodelc` | Runs on macOS through Apple's framework: image classifiers and raw tensors. Refused elsewhere |
 | Diffusion `.safetensors`, `.ckpt`, diffusers folders | Handed to stable-diffusion.cpp, which reads `.ckpt` tensors without executing the pickle. Only GGUF diffusion models were run so far |
 | Hugging Face folders (`config.json` + safetensors) | `omni convert <folder> -o model.gguf`, through llama.cpp's converter |
 | Old llama ggml `.bin` | Says to convert with llama.cpp's `convert_llama_ggml_to_gguf.py` |
 | `.tflite`, `.pte`, `.mnn`, ncnn | Identified, not run: each needs its own importer |
 | `.pt`, `.pth`, `.pkl`, `.joblib` | Refused: weights without a graph, and pickle can run code |
 | TensorFlow `.pb` and SavedModel, Keras `.h5` and `.keras` | Refused: these need TensorFlow or Python |
-| CoreML, TensorRT `.engine`, Hailo `.hef`, RKNN | Refused: tied to one vendor's hardware or OS |
+| TensorRT `.engine`, Hailo `.hef`, RKNN | Refused: tied to one vendor's hardware or OS |
 
 ## Server
 
@@ -208,6 +234,7 @@ Everything below ran on a MacBook Air M4 with 16 GB, on 29 and 30 November 2026.
 | The onnx project's own node tests (onnx 1.23.2) | 1,884 cases from its test definitions, `tests/onnx_node_tests.py` | 1,261 pass, none fail; 623 need what omni lacks: 425 a missing operator, 164 float8, int4 or float4 types, the rest sequence inputs or training modes |
 | ONNX conformance data in the onnx package | `simple`, `pytorch-operator`, `pytorch-converted` | 138 of 140; the 2 others use the training-only `Gradient` |
 | Real ONNX models against onnxruntime | MobileNetV2, MiniLM fp32 and int8, YOLOS-tiny, 7 scikit-learn models, a CartPole policy | 12 of 12 match |
+| Core ML files | Apple's MobileNetV2 `.mlmodel` and FastViT-T8 `.mlpackage` on a photo, 25 December 2026 | right class; all operations planned on the Neural Engine |
 | Corrupted model files | 3,600 mutations of ONNX, GGUF, safetensors and Whisper files, AddressSanitizer | all rejected or parsed, no memory errors |
 | Every task on the command line | the models in [What runs](#what-runs) | right answers: OCR and speech recognition word for word, TTS read back exactly by ASR, Hibiki translates French speech |
 | Server | curl and Playwright against every endpoint | works; wrong Host, other origins, paths outside the folder refused |
@@ -261,7 +288,7 @@ ONNX speed, one inference after a warm-up, both engines on 8 CPU threads:
   stream tokens and progress through one callback, and any run can be cancelled.
 - `src/core`: format detection, media decoding and encoding, logging.
 - `src/gen`: the llama.cpp, stable-diffusion.cpp and whisper.cpp engines, and the offline duplex loop for Moshi-family models.
-- `src/graph`: the ONNX engine: protobuf reader, executor, operators, tasks, ONNX Runtime hand-over.
+- `src/graph`: the ONNX engine (protobuf reader, executor, operators, tasks, ONNX Runtime hand-over) and the Core ML one.
 - `tools/cli`: the `omni` command and `omni serve`. `tools/web` and `web/`: the browser version.
 - `tests`: ONNX tests against onnxruntime, model downloads, test model generation.
 

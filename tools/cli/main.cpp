@@ -58,7 +58,7 @@ usage: omni <command> <model> [inputs...] [options]
   video <model> <prompt>  --t5xxl F --vae F --frames 17        -o video.avi
   embed <model> <text>...
 
-  classify <model.onnx> <image|text>
+  classify <model> <image|text>    ONNX or Core ML
   detect <model.onnx> <image>      --threshold 0.5 -o boxes.png
   tabular <model.onnx> <data.csv>
   policy <model.onnx>              --env cartpole, or a state as numbers
@@ -98,7 +98,7 @@ static bool is_string_option(const std::string & k) {
 
 static bool is_flag(const std::string & k) {
     for (const char * s : {"think", "translate", "load", "help", "vae_tiling", "allow_remote", "stream", "no_ort", "ignore_eos",
-                           "use_ort", "bench"}) {
+                           "use_ort", "bench", "ane"}) {
         if (k == s) return true;
     }
     return false;
@@ -423,7 +423,7 @@ void write_outputs(const std::vector<Value> & outputs, const std::string & outpu
 static json load_options(const json & options) {
     json out = json::object();
     for (const char * k : {"mmproj", "ctx", "gpu_layers", "threads", "chat_template", "vae", "t5xxl", "clip_l",
-                           "clip_g", "labels", "vocab", "no_ort", "use_ort", "backend"}) {
+                           "clip_g", "labels", "vocab", "no_ort", "use_ort", "backend", "ane"}) {
         if (options.contains(k)) out[k] = options[k];
     }
     return out;

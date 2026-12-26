@@ -49,6 +49,17 @@ jobs:
           cp "$mlx/libmlx.dylib" "$mlx/mlx.metallib" $d/lib/
           install_name_tool -add_rpath @executable_path/lib $d/omni
           install_name_tool -add_rpath @loader_path $d/lib/libomni.dylib
+          # Homebrew's MLX has a fixed path as its name; the copy has to be found through the rpath.
+          chmod u+w $d/lib/libmlx.dylib
+          name=$(otool -D $d/lib/libmlx.dylib | tail -1)
+          install_name_tool -id @rpath/libmlx.dylib $d/lib/libmlx.dylib
+          for f in $d/omni $d/lib/libomni.dylib; do
+            install_name_tool -change "$name" @rpath/libmlx.dylib $f
+            install_name_tool -delete_rpath "$mlx" $f
+          done
+          codesign -f -s - $d/omni $d/lib/*.dylib
+          brew uninstall --ignore-dependencies mlx
+          $d/omni doctor
           tar -C pkg -czf out/omni-macos-arm64.tar.gz omni-macos-arm64
       - uses: actions/upload-artifact@v7
         with:

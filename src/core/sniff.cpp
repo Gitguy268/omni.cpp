@@ -131,6 +131,14 @@ static json refused(const char * format, const std::string & reason, const std::
     return j;
 }
 
+static json coreml() {
+#ifdef OMNI_HAS_COREML
+    return verdict("coreml", "coreml", "model");
+#else
+    return refused("coreml", "Core ML models only run on Apple's frameworks.", "Use the original ONNX export.");
+#endif
+}
+
 static json component(const char * format, const std::string & role, const std::string & hint) {
     json j = {{"format", format}, {"role", role}, {"runnable", false},
               {"reason", "This is a " + role + ", one part of a model."}};
@@ -493,7 +501,7 @@ static bool inspect_protobuf(FILE * f, uint64_t size, const std::string & ext, j
         return true;
     }
     if (ext == "mlmodel" && seen.count(1)) {
-        out = refused("coreml", "CoreML models only run on Apple's frameworks.", "Use the original ONNX export.");
+        out = coreml();
         return true;
     }
     return false;
@@ -509,7 +517,10 @@ static json inspect_directory(const std::string & path) {
         return refused("tensorflow", "TensorFlow SavedModel needs TensorFlow.", "Convert to ONNX with tf2onnx.");
     }
     if (has("Manifest.json") && has("Data")) {
-        return refused("coreml", "CoreML packages only run on Apple's frameworks.");
+        return coreml();
+    }
+    if (has("coremldata.bin")) {
+        return coreml(); // compiled, .mlmodelc
     }
     bool st = false;
     std::vector<std::string> ggufs, onnx;

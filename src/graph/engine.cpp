@@ -15,6 +15,7 @@
 #include "ort.h"
 #include "parallel.h"
 #include "tokenizer.h"
+#include "values.h"
 
 #define STB_IMAGE_RESIZE_STATIC
 #define STB_IMAGE_RESIZE_IMPLEMENTATION
@@ -53,6 +54,8 @@ json shape_json(const ValueInfo & v) {
     return s;
 }
 
+} // namespace
+
 Value to_value(const Tensor & t, const std::string & name) {
     Value v;
     v.kind  = OMNI_TENSOR;
@@ -90,7 +93,7 @@ Tensor from_value(const Value & v) {
     return t;
 }
 
-int dtype_from_name(const std::string & n) {
+static int dtype_from_name(const std::string & n) {
     static const std::map<std::string, int> names = {
         {"float", FLOAT}, {"float32", FLOAT}, {"double", DOUBLE}, {"float64", DOUBLE}, {"float16", FLOAT16},
         {"int64", INT64}, {"int32", INT32}, {"int16", INT16}, {"int8", INT8}, {"uint8", UINT8}, {"bool", BOOL},
@@ -100,7 +103,6 @@ int dtype_from_name(const std::string & n) {
     return it->second;
 }
 
-// {"data": [...], "shape": [...], "dtype": "..."} or a nested list.
 Tensor tensor_from_json(const json & j, int dtype_hint) {
     json data = j;
     std::vector<int64_t> shape;
@@ -139,6 +141,8 @@ Tensor tensor_from_json(const json & j, int dtype_hint) {
     }
     return t;
 }
+
+namespace {
 
 // Numbers separated by spaces, commas or semicolons; one row per line.
 std::vector<std::vector<std::string>> parse_csv(const std::string & text, char sep) {
@@ -230,11 +234,13 @@ public:
         exec_ = std::make_unique<Executor>(*model_);
         for (const auto & m : exec_->missing()) missing_.push_back(m);
 
-        const bool want_ort = options.value("use_ort", false);
         const bool allow_ort = !options.value("no_ort", false);
+        // Only ONNX Runtime can reach the Neural Engine.
+        ane_ = allow_ort && use_neural_engine(options);
+        const bool want_ort = options.value("use_ort", false) || ane_;
         if ((want_ort || !missing_.empty()) && allow_ort) {
             std::string why;
-            ort_.reset(ort_open(path, threads, why));
+            ort_.reset(ort_open(path, threads, ane_ ? model_.get() : nullptr, why));
             if (!ort_ && want_ort) fail(OMNI_ERR_LOAD, "ONNX Runtime: " + why);
             ort_note_ = why;
         }
@@ -285,7 +291,7 @@ public:
         }
         json opsets = json::object();
         for (const auto & o : model_->opsets) opsets[o.first.empty() ? "ai.onnx" : o.first] = o.second;
-        json j = {{"engine", "onnx"}, {"backend", ort_ ? "onnxruntime" : "omni"}, {"tasks", tasks()}, {"inputs", in},
+        json j = {{"engine", "onnx"}, {"backend", backend()}, {"tasks", tasks()}, {"inputs", in},
                   {"outputs", out}, {"opsets", opsets}, {"nodes", model_->graph.nodes.size()},
                   {"producer", model_->producer}};
         if (!missing_.empty()) j["missing_operators"] = missing_;
@@ -311,11 +317,13 @@ public:
         else if (task == "tabular") run_tabular(req, res);
         else if (task == "policy") run_policy(req, res);
         res.meta["task"]     = task;
-        res.meta["backend"]  = ort_ ? "onnxruntime" : "omni";
+        res.meta["backend"]  = backend();
         res.meta["total_ms"] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     }
 
 private:
+    const char * backend() const { return ane_ ? "onnxruntime with coreml" : ort_ ? "onnxruntime" : "omni"; }
+
     void load_id2label(const json & j) {
         if (!j.is_object()) return;
         size_t n = 0;
@@ -857,6 +865,7 @@ private:
     std::unique_ptr<Executor>  exec_;
     std::unique_ptr<OrtModel, void (*)(OrtModel *)> ort_{nullptr, ort_close};
     std::vector<std::string>   missing_, labels_;
+    bool                       ane_ = false;
     std::vector<ValueInfo>     inputs_;
     json                       config_, preprocess_;
     WordPiece                  tokenizer_;

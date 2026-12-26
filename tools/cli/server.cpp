@@ -260,7 +260,7 @@ int cmd_serve(const json & options, const std::vector<std::string> & positional)
     };
 
     json load_opts = json::object();
-    for (const char * k : {"mmproj", "ctx", "gpu_layers", "threads", "vae", "t5xxl", "backend", "labels"}) {
+    for (const char * k : {"mmproj", "ctx", "gpu_layers", "threads", "vae", "t5xxl", "backend", "labels", "ane"}) {
         if (options.contains(k)) load_opts[k] = options[k];
     }
     if (!first.empty()) {

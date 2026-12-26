@@ -1,6 +1,7 @@
 // One log sink for omni and every engine.
 // SPDX-License-Identifier: MIT
 #include <cstdio>
+#include <cstring>
 #include <mutex>
 
 #include "ggml.h"
@@ -20,6 +21,7 @@ namespace omni {
 
 static int           g_level = 1;
 static omni_log_fn   g_fn    = nullptr;
+thread_local bool    whisper_coreml_failed = false;
 static void *        g_user  = nullptr;
 
 void log_message(int level, const std::string & text) {
@@ -34,6 +36,13 @@ void log_message(int level, const std::string & text) {
     if (text.back() != '\n') {
         fputc('\n', stderr);
     }
+}
+
+bool use_neural_engine(const json & options) {
+    if (!options.value("ane", false)) return false;
+    if (has_neural_engine()) return true;
+    log_message(1, "omni: \"ane\" is ignored: this machine has no Neural Engine that Core ML can use");
+    return false;
 }
 
 static int from_ggml(ggml_log_level level) {
@@ -52,6 +61,11 @@ static void ggml_sink(ggml_log_level level, const char * text, void *) {
     // Engine warnings are mostly notes about the model; keep them out of normal output.
     int l = from_ggml(level);
     if (l == 1) {
+        l = 2;
+    }
+    if (strstr(text, "failed to load Core ML model")) {
+        // whisper.cpp always looks for one. Without the option "ane" there is none to find.
+        whisper_coreml_failed = true;
         l = 2;
     }
     if (l <= g_level) {

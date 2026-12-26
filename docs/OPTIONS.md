@@ -18,6 +18,7 @@ opened; run options apply to one request.
 | `vae`, `t5xxl`, `clip_l`, `clip_g` | none | diffusion | Separate VAE and text-encoder files. |
 | `use_ort` | `false` | ONNX | Run the model on an installed ONNX Runtime. |
 | `no_ort` | `false` | ONNX | Never hand the model to ONNX Runtime, even when an operator is missing. |
+| `ane` | `false` | Whisper, ONNX, Core ML | Use the Neural Engine of an Apple silicon Mac, see [the README](../README.md#neural-engine). Ignored, with a message, on other machines. |
 | `labels` | none | ONNX | A text file with one class name per line. |
 
 ## Run options

@@ -164,6 +164,10 @@ omni_status omni_model_load(const char * path, const char * options_json, omni_m
 #endif
         } else if (engine == "onnx") {
             model->engine = make_onnx_engine(path, options, probe);
+#ifdef OMNI_HAS_COREML
+        } else if (engine == "coreml") {
+            model->engine = make_coreml_engine(path, options, probe);
+#endif
         } else {
             return set_error(OMNI_ERR_UNSUPPORTED, "this build was made without the " + engine + " engine");
         }

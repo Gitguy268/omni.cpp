@@ -36,9 +36,17 @@ Where omni.cpp stands, what was decided and why, and what is still open.
    binary operators, vForce softmax, parallel transpose, a fitted erf.
 11. Python (bindings/python, ctypes) and Rust (bindings/rust: omni-sys, omni) bindings over a shared
    libomni (-DOMNI_SHARED=ON) that exports only the C API.
+12. Neural Engine (2026-12-25), load option `ane`: Whisper's encoder through whisper.cpp's Core ML
+   support, ONNX through ONNX Runtime's Core ML provider, and an engine for Core ML files
+   (`src/graph/coreml_engine.mm`).
 
 ## Decisions
 
+- ONNX on the Neural Engine uses the provider's older `NeuralNetwork` format. `MLProgram` keeps 32-bit
+  numbers, which the Neural Engine cannot run: it took as long as Core ML on the CPU alone. Converting
+  YOLOS-tiny to 16 bits first was fast (15 ms) but gave wrong output.
+- whisper.cpp loads a Core ML encoder whenever it finds one next to the model. Without `ane` omni gives
+  it the model as a stream, so it has no path to look next to.
 - The generative path builds on llama.cpp, stable-diffusion.cpp and whisper.cpp instead of new
   kernels; the static path is omni's own engine, with ONNX Runtime only as an optional hand-over.
 - ONNX Runtime is never built or bundled: its GitHub repository was removed in November 2026 and only

@@ -37,8 +37,13 @@ int cmd_doctor() {
     printf("  llama.cpp             chat, code, vision, OCR, transcription, speech, music, embeddings\n");
     printf("  stable-diffusion.cpp  images and video\n");
     printf("  whisper.cpp           Whisper ggml .bin transcription\n");
-    printf("  omni graph            ONNX: vision, text, tabular, policies, raw tensors\n\n");
-    printf("hardware\n  %s\n  threads: %u\n\n", llama_print_system_info(), std::thread::hardware_concurrency());
+    printf("  omni graph            ONNX: vision, text, tabular, policies, raw tensors\n");
+#ifdef OMNI_HAS_COREML
+    printf("  Core ML               .mlpackage, .mlmodel and .mlmodelc files\n");
+#endif
+    printf("\n");
+    printf("hardware\n  %s\n  threads: %u\n", llama_print_system_info(), std::thread::hardware_concurrency());
+    printf("  Neural Engine: %s\n\n", omni::has_neural_engine() ? "yes, used with --ane and by Core ML models" : "none that omni can use");
     printf("optional tools\n");
     const bool ort = access("/opt/homebrew/opt/onnxruntime/lib/libonnxruntime.dylib", R_OK) == 0 ||
                      access("/usr/local/lib/libonnxruntime.so", R_OK) == 0 || getenv("OMNI_ONNXRUNTIME");

@@ -72,6 +72,7 @@ omni image sd_turbo.gguf "a lighthouse at sunset, watercolor" -o lighthouse.png
 omni video wan2.1-1.3b.gguf "a dog in a meadow" --t5xxl umt5.gguf --vae wan_vae.safetensors -o clip.avi
 omni embed embeddinggemma.gguf "first text" "second text"
 omni classify mobilenetv2.onnx photo.jpg --labels labels.json
+omni classify hsemotion_b2_7.onnx face.png --crop 1 --labels emotions.txt    # expression of an aligned face
 omni detect yolos-tiny.onnx street.jpg -o boxes.png
 omni tabular iris_forest.onnx flowers.csv
 omni policy cartpole.onnx --env cartpole
@@ -80,7 +81,8 @@ omni serve --models ~/models               # local API and web page on http://12
 ```
 
 A model's projector (`mmproj`), labels, vocabulary and preprocessing files are picked up from the
-same folder. Run `omni --help` for every option.
+same folder. `classify` looks at the middle 87.5% of an image, the ImageNet convention; `--crop 1` uses all of it,
+which models for cropped faces need. Run `omni --help` for every option.
 
 ## What runs
 
@@ -96,7 +98,7 @@ same folder. Run `omni --help` for every option.
 | Embeddings | `embed` | llama.cpp or omni graph | EmbeddingGemma 300M, all-MiniLM-L6-v2 |
 | Images | `image` | stable-diffusion.cpp | SD-Turbo |
 | Video | `video` | stable-diffusion.cpp | Wan2.1 1.3B (experimental, see limits) |
-| Image classification | `classify` | omni graph | MobileNetV2 |
+| Image classification | `classify` | omni graph | MobileNetV2, [HSEmotion](https://huggingface.co/Lucasgitguy-co/hsemotion-onnx) `b0_8` and `b2_7` (facial expression) |
 | Object detection | `detect` | omni graph | YOLOS-tiny |
 | Text classification | `classify` | omni graph | DistilBERT SST-2 (int8) |
 | Tabular data | `tabular` | omni graph | scikit-learn forests, boosting, linear models, SVMs |
@@ -234,6 +236,7 @@ Everything below ran on a MacBook Air M4 with 16 GB, on 29 and 30 November 2026.
 | The onnx project's own node tests (onnx 1.23.2) | 1,884 cases from its test definitions, `tests/onnx_node_tests.py` | 1,261 pass, none fail; 623 need what omni lacks: 425 a missing operator, 164 float8, int4 or float4 types, the rest sequence inputs or training modes |
 | ONNX conformance data in the onnx package | `simple`, `pytorch-operator`, `pytorch-converted` | 138 of 140; the 2 others use the training-only `Gradient` |
 | Real ONNX models against onnxruntime | MobileNetV2, MiniLM fp32 and int8, YOLOS-tiny, 7 scikit-learn models, a CartPole policy | 12 of 12 match |
+| HSEmotion against onnxruntime | 34 aligned faces from public-domain NASA photos, both models, 29 December 2026 | same expression on all 34; scores within 0.001 for faces already at the model's input size |
 | Core ML files | Apple's MobileNetV2 `.mlmodel` and FastViT-T8 `.mlpackage` on a photo, 25 December 2026 | right class; all operations planned on the Neural Engine |
 | Corrupted model files | 3,600 mutations of ONNX, GGUF, safetensors and Whisper files, AddressSanitizer | all rejected or parsed, no memory errors |
 | Every task on the command line | the models in [What runs](#what-runs) | right answers: OCR and speech recognition word for word, TTS read back exactly by ASR, Hibiki translates French speech |

@@ -487,8 +487,13 @@ private:
             src_y = (rgb.height - src_h) / 2;
         }
         std::vector<uint8_t> resized(size_t(out_w) * out_h * 3);
-        stbir_resize_uint8(rgb.data.data() + (size_t(src_y) * rgb.width + src_x) * 3, src_w, src_h, rgb.width * 3,
-                           resized.data(), out_w, out_h, out_w * 3, 3);
+        const uint8_t * src = rgb.data.data() + (size_t(src_y) * rgb.width + src_x) * 3;
+        if (src_w == out_w && src_h == out_h) {
+            // stbir's default filter softens an image even at 1:1.
+            for (int y = 0; y < out_h; y++) std::copy_n(src + size_t(y) * rgb.width * 3, size_t(out_w) * 3, resized.data() + size_t(y) * out_w * 3);
+        } else {
+            stbir_resize_uint8(src, src_w, src_h, rgb.width * 3, resized.data(), out_w, out_h, out_w * 3, 3);
+        }
 
         std::vector<float> mean = {0.485f, 0.456f, 0.406f}, std_dev = {0.229f, 0.224f, 0.225f};
         float rescale = 1.0f / 255.0f;
